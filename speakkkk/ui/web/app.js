@@ -669,6 +669,9 @@
         })),
         row('Status overlay', 'A small pill shows while listening and transcribing.',
           toggle({ label: 'Status overlay', get: getter('overlay'), set: setter('overlay') })),
+        row('Live captions', 'See your words in the overlay as you speak. Uses more CPU while you talk.',
+          toggle({ label: 'Live captions', get: getter('live_captions'), set: setter('live_captions'),
+            disabled: () => !S.config.overlay }), { disabled: () => !S.config.overlay }),
         row('Overlay position', 'Where the pill sits on your screen.', segmented({
           label: 'Overlay position', get: getter('overlay_position'), set: setter('overlay_position'),
           disabled: () => !S.config.overlay,

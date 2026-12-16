@@ -261,6 +261,34 @@ class AudioRecorder:
             audio = resample(audio, rate, self.sample_rate)
         return audio
 
+    def snapshot(self, since_seconds: float = 0.0) -> tuple[np.ndarray, float]:
+        """Audio captured so far, without stopping: ``(audio @ sample_rate, start_s)``.
+
+        With ``since_seconds`` > 0 only audio from roughly that point onwards is
+        returned (rounded down to a block boundary); ``start_s`` is where the
+        returned audio begins, in seconds from the start of the recording. Cheap
+        enough to call several times a second (live captions).
+        """
+        chunks = list(self._chunks)  # the audio thread only appends; a copy is consistent
+        rate = self._stream_rate
+        if not chunks:
+            return np.zeros(0, dtype=np.float32), 0.0
+        total = sum(c.size for c in chunks)
+        skip = int(max(0.0, since_seconds) * rate)
+        start = 0
+        if skip > 0:
+            for i, c in enumerate(chunks):
+                if start + c.size > skip:
+                    chunks = chunks[i:]
+                    break
+                start += c.size
+            else:
+                return np.zeros(0, dtype=np.float32), total / rate
+        audio = np.concatenate(chunks).astype(np.float32, copy=False)
+        if rate != self.sample_rate:
+            audio = resample(audio, rate, self.sample_rate)
+        return audio, start / rate
+
     def cancel(self) -> None:
         """Stop capturing and discard the audio."""
         with self._lock:

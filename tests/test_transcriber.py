@@ -349,3 +349,10 @@ def test_is_english_only():
     assert tr.is_english_only("tiny.en")
     assert tr.is_english_only(r"C:\models\base.en\\")
     assert not tr.is_english_only("large-v3")
+
+
+def test_redaction_blocks_are_removed():
+    from speakkkk.transcriber import clean_annotations
+
+    assert clean_annotations("for an \u2588\u2588\u2588\u2588\u2588\u2588.") == "for an."
+    assert clean_annotations("\u2588\u2588") == ""

@@ -224,8 +224,13 @@ def normalize(audio: np.ndarray) -> np.ndarray:
     return audio
 
 
+_REDACTION_RE = re.compile(r"[\u2580-\u259f]+")  # "██████": redaction blocks from training data
+
+
 def clean_annotations(text: str) -> str:
-    return re.sub(r"\s{2,}", " ", _ANNOTATION_RE.sub(" ", text)).strip()
+    text = _REDACTION_RE.sub(" ", _ANNOTATION_RE.sub(" ", text))
+    text = re.sub(r"\s+([.,!?;:])", r"\1", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
 
 
 def is_hallucination(text: str) -> bool:
@@ -316,6 +321,20 @@ class Transcriber:
             no_speech = max(no_speech, float(getattr(seg, "no_speech_prob", 0.0) or 0.0))
         return " ".join(t.strip() for t in texts if t and t.strip()), no_speech
 
+    def _run_segments(self, audio: np.ndarray, opts: dict[str, Any]) -> list[tuple[float, float, str, float]]:
+        """Decode; returns [(start_s, end_s, text, no_speech_prob)]."""
+        try:
+            segments, _info = self._model.transcribe(audio, **opts)
+            return [(float(getattr(s, "start", 0.0) or 0.0), float(getattr(s, "end", 0.0) or 0.0),
+                     s.text, float(getattr(s, "no_speech_prob", 0.0) or 0.0)) for s in segments]
+        except RuntimeError as exc:
+            if self.device != "cuda":
+                raise
+            self._fallback_to_cpu(exc)
+            segments, _info = self._model.transcribe(audio, **opts)
+            return [(float(getattr(s, "start", 0.0) or 0.0), float(getattr(s, "end", 0.0) or 0.0),
+                     s.text, float(getattr(s, "no_speech_prob", 0.0) or 0.0)) for s in segments]
+
     def _run_with_fallback(self, audio: np.ndarray, opts: dict[str, Any]) -> tuple[str, float]:
         try:
             return self._run(audio, opts)
@@ -368,6 +387,42 @@ class Transcriber:
         stats["latency_s"] = time.perf_counter() - t0
         log.debug("transcribed %.2fs (trimmed %.2fs) in %.3fs", duration, trimmed, stats["latency_s"])
         return text
+
+    def transcribe_live(self, audio: np.ndarray, initial_prompt: str | None = None, *,
+                        timestamps: bool = False) -> list[tuple[float, float, str]]:
+        """Quick pass for live captions while the user is still speaking.
+
+        Greedy, single temperature, no VAD; only *leading* silence is trimmed (the
+        tail may be a word in progress). Returns ``[(start_s, end_s, text)]`` with
+        times relative to the start of ``audio`` (real times only when
+        ``timestamps`` is True). Same silence and hallucination guards as
+        :meth:`transcribe`; doesn't touch :attr:`last_stats`. Keep clips under 30 s.
+        """
+        a = _to_mono_float32(audio)
+        if a.size / SAMPLE_RATE < MIN_DURATION_S:
+            return []
+        a = a - np.float32(a.mean())
+        info = analyze(a)
+        if info["silent"]:
+            return []
+        lead = int(info["start"])
+        a = normalize(a[lead:])
+        if a.size / SAMPLE_RATE < MIN_DURATION_S:
+            a = np.pad(a, (0, int(MIN_DURATION_S * SAMPLE_RATE) - a.size))
+        opts = self._options(min(a.size / SAMPLE_RATE, SINGLE_WINDOW_S), initial_prompt)
+        opts.update(temperature=0.0, vad_filter=False, without_timestamps=not timestamps)
+        opts.pop("vad_parameters", None)
+        with self._lock:
+            raw = self._run_segments(a, opts)
+        offset = lead / SAMPLE_RATE
+        out = [(s + offset, e + offset, clean_annotations(t.strip())) for s, e, t, _ns in raw]
+        out = [seg for seg in out if seg[2]]
+        text = " ".join(seg[2] for seg in out)
+        no_speech = max((ns for *_, ns in raw), default=0.0)
+        weak = info["max_rms"] < WEAK_SIGNAL_RMS or info["voiced_s"] < WEAK_VOICED_S
+        if text and is_hallucination(text) and (weak or no_speech >= 0.5):
+            return []
+        return out
 
     def warmup(self) -> None:
         """Run one tiny inference so the first real dictation is not slow."""

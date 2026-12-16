@@ -71,6 +71,7 @@ class Config:
     # Feedback / UI
     sounds: bool = True
     overlay: bool = True
+    live_captions: bool = True           # show the text in the overlay while you speak
     overlay_position: str = "bottom"     # bottom | top
     theme: str = "dark"                  # dark | light | system
 

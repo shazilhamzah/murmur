@@ -11,6 +11,14 @@ Architecture
                     message loop; animates at ~60 fps while visible and sleeps
                     in ``MsgWaitForMultipleObjectsEx`` while hidden.
 
+Live captions: ``Overlay.set_caption(text)`` morphs the pill into a fixed-width
+rounded card (header row on top, up to ``CAP_MAX_LINES`` wrapped lines of the
+transcript's tail below). Changed words fade in, the newest word stays muted
+until the next update confirms it, overflow scrolls up with the oldest visible
+line fading out, and the card height eases (bottom-anchored at the bottom of the
+screen, top-anchored at the top). Wrapping is incremental and line rasters /
+glyph offsets / card bases are cached, so a frame only redoes the fading tail.
+
 The renderer and animator have no Win32 dependencies, so
 ``scripts/preview_overlay.py`` and the tests use exactly the code path the
 window uses.
@@ -20,6 +28,8 @@ from __future__ import annotations
 
 import collections
 import ctypes
+import bisect
+import difflib
 import itertools
 import logging
 import math
@@ -64,6 +74,20 @@ TEXT_PX = 13
 HINT_PX = 12
 DONE_MAX_CHARS = 40
 
+# Live-caption card (the pill morphs into this while a caption is shown)
+CARD_W = 560              # fixed card width while captioning (clamped to CARD_MAX_FRAC of the work area)
+CARD_MAX_FRAC = 0.48
+CARD_R = 18               # card corner radius
+CAP_PX = 15               # caption type size
+CAP_LH = 22               # caption line height (≈ 15 × 1.45)
+CAP_MAX_LINES = 3
+CAP_PAD_X = LEAD_CX - DOT_R   # caption text aligns with the rec dot's left edge
+CAP_TOP = 40              # caption viewport top (card-local); the header row is the top HEIGHT px
+CAP_PAD_B = 14            # last line box → card bottom
+CAP_FADE_S = 0.16         # new characters fade in over this …
+CAP_STAGGER_S = 0.06      # … with a left-to-right stagger across each new run
+CARD_S = 0.18             # card height / scroll easing
+
 ENTER_S = _theme.DURATION_ENTER_MS / 1000
 EXIT_S = _theme.DURATION_EXIT_MS / 1000
 XFADE_OUT_S = _theme.DURATION_FAST_MS / 1000
@@ -74,6 +98,8 @@ NOTICE_HOLD_S = 2.5
 FPS = 60
 
 _ease = _theme.ease_out
+_EASE_X = np.linspace(0.0, 1.0, 129)
+_EASE_Y = np.array([_ease(float(v)) for v in _EASE_X])     # vectorized ease-out via np.interp
 
 
 def _smoothstep(x: float) -> float:
@@ -128,6 +154,18 @@ def _stadium(cw: int, ch: int, x0: float, y0: float, w: float, h: float) -> np.n
     return np.clip(0.5 - d, 0.0, 1.0)
 
 
+def _rrect(cw: int, ch: int, x0: float, y0: float, w: float, h: float, r: float) -> np.ndarray:
+    """Antialiased coverage of a rounded rectangle via its signed distance."""
+    r = max(0.0, min(r, w / 2.0, h / 2.0))
+    ys = (np.arange(ch, dtype=np.float32) + 0.5)[:, None]
+    xs = (np.arange(cw, dtype=np.float32) + 0.5)[None, :]
+    qx = np.abs(xs - (x0 + w / 2.0)) - (w / 2.0 - r)
+    qy = np.abs(ys - (y0 + h / 2.0)) - (h / 2.0 - r)
+    ox, oy = np.maximum(qx, 0.0), np.maximum(qy, 0.0)
+    d = np.sqrt(ox * ox + oy * oy) + np.minimum(np.maximum(qx, qy), 0.0) - r
+    return np.clip(0.5 - d, 0.0, 1.0)
+
+
 def _blend_mask(buf: np.ndarray, mask: np.ndarray, x: int, y: int, color: np.ndarray) -> None:
     """Composite ``color`` (premultiplied float4) through ``mask`` at (x, y) onto ``buf``, clipped."""
     h, w = mask.shape
@@ -170,6 +208,12 @@ class PillRenderer:
     ``("timer", x, "mm:ss", font, rgba, alpha)``    tabular digit cells
     ``("sprite", name, cx, alpha)``                 name: "check" | "error" | "info"
     ``("spinner", cx, angle_rad, rgba, alpha)``
+    ``("card", height, radius)``                    morph the pill into a taller rounded card
+    ``("caption", x, clip_top, clip_bottom, band, fade_top, alpha, rgba, rgba_muted, lines)``
+        lines: ``(text, baseline_y, char_alpha | None, char_mute | None)`` in card-local y
+
+    Header ops keep their pill-local y (centered on the first ``h`` rows), so the
+    header row stays put when the card grows.
     """
 
     def __init__(self, theme: str | dict = "dark", scale: float = 1.0) -> None:
@@ -202,6 +246,7 @@ class PillRenderer:
             "text": _theme.load_font(TEXT_PX * s, 400),
             "strong": _theme.load_font(TEXT_PX * s, 600),
             "hint": _theme.load_font(HINT_PX * s, 400),
+            "caption": _theme.load_font(CAP_PX * s, 400),
         }
         self._cap = {}
         for k, f in self.fonts.items():
@@ -224,28 +269,52 @@ class PillRenderer:
         self._slices = (base[:, :c], base[:, c:c + 1], base[:, c + 1:], cov[:, :c], cov[:, c:c + 1], cov[:, c + 1:])
         self.min_width = max(int(round(MIN_WIDTH * s)), self.h)
 
+        # caption card metrics
+        self.max_sig = max_sig
+        self.card_r = CARD_R * s
+        self.cap_lh = max(8, int(round(CAP_LH * s)))
+        self.cap_base = int(round(self.cap_lh / 2.0 + self._cap["caption"] / 2.0))   # baseline in a line box
+        self._card_tpl: "collections.OrderedDict[float, tuple]" = collections.OrderedDict()
+        self._card_cache: "collections.OrderedDict[tuple, tuple]" = collections.OrderedDict()
+        self._offsets_cache: dict[str, np.ndarray] = {}
+        self._adv: dict[str, float] = {}
+
     # -- geometry ----------------------------------------------------------
 
-    def canvas_size(self, width: float) -> tuple[int, int]:
+    def canvas_size(self, width: float, height: float | None = None) -> tuple[int, int]:
         wi = self._wi(width)
-        return wi + 2 * self.mx, self.h + self.mt + self.mb
+        return wi + 2 * self.mx, self._hi(height) + self.mt + self.mb
 
     def _wi(self, width: float) -> int:
         return max(self.h, int(round(width)))
 
+    def _hi(self, height: float | None) -> int:
+        return self.h if height is None else max(self.h, int(round(height)))
+
     # -- base layer (shadow + glass surface + hairline) ---------------------
 
-    def _build_base(self, wi: int) -> tuple[np.ndarray, np.ndarray]:
-        cw, ch = wi + 2 * self.mx, self.h + self.mt + self.mb
+    def _build_base(self, wi: int, hi: int | None = None, radius: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Shadow + glass + hairline for a pill (default) or a rounded card of ``hi`` × ``radius``."""
+        ph = self.h if hi is None else hi
+        cw, ch = wi + 2 * self.mx, ph + self.mt + self.mb
         x0, y0 = float(self.mx), float(self.mt)
-        cov = _stadium(cw, ch, x0, y0, wi, self.h)
         hw = self.hair
-        inner = _stadium(cw, ch, x0 + hw, y0 + hw, wi - 2 * hw, self.h - 2 * hw)
+        if radius is None:
+            def shape(x, y, w, h):
+                return _stadium(cw, ch, x, y, w, h)
+            rr = 0.0
+        else:
+            rr = float(radius)
+
+            def shape(x, y, w, h):
+                return _rrect(cw, ch, x, y, w, h, rr - (wi - w) / 2.0)
+        cov = shape(x0, y0, wi, ph)
+        inner = shape(x0 + hw, y0 + hw, wi - 2 * hw, ph - 2 * hw)
         ring = np.clip(cov - inner, 0.0, 1.0)
 
         keep = np.ones((ch, cw), np.float32)
         for dy, sig, a in self._shadows:
-            m = _stadium(cw, ch, x0, y0 + dy, wi, self.h)
+            m = shape(x0, y0 + dy, wi, ph)
             img = Image.fromarray((m * 255 + 0.5).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(sig))
             keep *= 1.0 - np.asarray(img, np.float32) * (a / 255.0)
         shadow = (1.0 - keep) * (1.0 - cov)          # shadow only outside the glass
@@ -277,6 +346,70 @@ class PillRenderer:
         if len(self._base_cache) > 12:
             self._base_cache.popitem(last=False)
         return entry
+
+    def _card_template(self, radius: float) -> tuple[np.ndarray, np.ndarray, int, int]:
+        """A narrow, tall card base for one corner radius: ``(float, uint8, width, height)``.
+
+        Tall enough that its middle row/column is a plain straight edge (shadow included),
+        so any card size can be stitched from it without re-blurring. Cached per radius
+        (quantized to ½ px); the pill→card morph touches ~a dozen radii once.
+        """
+        rq = round(radius * 2.0) / 2.0
+        hit = self._card_tpl.get(rq)
+        if hit is not None:
+            self._card_tpl.move_to_end(rq)
+            return hit
+        reach_y = 3.0 * self.max_sig + max(abs(dy) for dy, _, _ in self._shadows)
+        ht = int(math.ceil(2 * rq)) + 2 * int(math.ceil(reach_y)) + 3
+        wt = int(math.ceil(2 * rq)) + 2 * int(math.ceil(3 * self.max_sig)) + 3
+        base, _ = self._build_base(wt, ht, rq)
+        entry = (base, (base * 255.0 + 0.5).astype(np.uint8), wt, ht)
+        self._card_tpl[rq] = entry
+        if len(self._card_tpl) > 16:
+            self._card_tpl.popitem(last=False)
+        return entry
+
+    def _card_canvas(self, wi: int, ph: int, radius: float) -> tuple[np.ndarray, np.ndarray]:
+        """Stitch ``(canvas uint8, glass-region float copy)`` for a ``wi`` × ``ph`` card.
+
+        Rows: top half and bottom half of the template (middle row repeated for taller
+        cards). Shorter-than-template cards differ from an exact build only by the
+        Gaussian tail of the side shadow (< 2 % alpha). Columns: 3-slice.
+        """
+        key = (wi, ph, round(radius * 2.0) / 2.0)
+        hit = self._card_cache.get(key)
+        if hit is None:
+            hit = self._card_cache[key] = self._stitch_card(wi, ph, radius)
+            if len(self._card_cache) > 3:
+                self._card_cache.popitem(last=False)
+        else:
+            self._card_cache.move_to_end(key)
+        return hit[0].copy(), hit[1].copy()
+
+    def _stitch_card(self, wi: int, ph: int, radius: float) -> tuple[np.ndarray, np.ndarray]:
+        tf, t8, wt, ht = self._card_template(radius)
+        y0, x0 = self.mt, self.mx
+        if wi < wt:                                    # narrower than any real card: build exactly
+            base, _ = self._build_base(wi, ph, round(radius * 2.0) / 2.0)
+            return (base * 255.0 + 0.5).astype(np.uint8), base[y0:y0 + ph, x0:x0 + wi].copy()
+        ch = ph + self.mt + self.mb
+        yy = np.arange(ch)
+        mid = y0 + ht // 2
+        rows = np.where(yy < y0 + ph // 2, np.minimum(yy, mid), np.maximum(yy - ph + ht, mid))
+        m = x0 + wt // 2
+        n = wi - wt + 1
+        a8 = t8.take(rows, axis=0)
+        out = np.empty((ch, wi + 2 * self.mx, 4), np.uint8)
+        out[:, :m] = a8[:, :m]
+        out[:, m:m + n] = a8[:, m:m + 1]
+        out[:, m + n:] = a8[:, m + 1:]
+        af = tf.take(rows[y0:y0 + ph], axis=0)
+        region = np.empty((ph, wi, 4), np.float32)
+        lw = m - x0
+        region[:, :lw] = af[:, x0:m]
+        region[:, lw:lw + n] = af[:, m:m + 1]
+        region[:, lw + n:] = af[:, m + 1:x0 + wt]
+        return out, region
 
     # -- text ---------------------------------------------------------------
 
@@ -329,6 +462,86 @@ class PillRenderer:
         """Pill-local baseline y that optically centers cap height."""
         return self.h / 2.0 + self._cap[font] / 2.0
 
+    # -- caption layout ---------------------------------------------------------
+
+    def _fit_chars(self, text: str, a: int, b: int, width: float, font: str) -> int:
+        """Largest ``k`` in (a, b] with ``text[a:k]`` fitting ``width`` (always ≥ a + 1)."""
+        lo, hi = a + 1, b
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if self.fonts[font].getlength(text[a:mid]) <= width:
+                lo = mid
+            else:
+                hi = mid - 1
+        return lo
+
+    def wrap_caption(self, text: str, width: float, start: int = 0,
+                     font: str = "caption") -> list[tuple[int, int]]:
+        """Greedy word wrap of single-spaced ``text`` from char ``start`` → ``[(a, b), …]`` char ranges.
+
+        Words wider than ``width`` (URLs, paths) are broken at character boundaries.
+        Deterministic from any line start, so callers can re-wrap only the tail.
+        """
+        width = max(1.0, float(width) - 0.5)
+        space = self.measure(" ", font)
+        lines: list[tuple[int, int]] = []
+        ls = le = -1
+        cur = 0.0
+        i, n = start, len(text)
+        while i < n:
+            j = text.find(" ", i)
+            if j < 0:
+                j = n
+            if j == i:                                   # stray space
+                i += 1
+                continue
+            ww = self.measure(text[i:j], font)
+            if ls >= 0 and cur + space + ww <= width:
+                le, cur = j, cur + space + ww
+            else:
+                if ls >= 0:
+                    lines.append((ls, le))
+                    ls = -1
+                a = i
+                while ww > width:                        # break an over-long word
+                    k = self._fit_chars(text, a, j, width, font)
+                    if k >= j:                           # one glyph wider than the line: keep it
+                        break
+                    lines.append((a, k))
+                    a = k
+                    ww = self.measure(text[a:j], font)
+                ls, le, cur = a, j, ww
+            i = j + 1
+        if ls >= 0:
+            lines.append((ls, le))
+        return lines
+
+    def char_offsets(self, line: str, font: str = "caption") -> np.ndarray:
+        """x of every char boundary in ``line`` (len + 1 values). Cached per line.
+
+        Per-glyph advances (cached per char), rescaled so the total matches the real
+        shaped width — kerning error is spread sub-pixel across the line.
+        """
+        hit = self._offsets_cache.get(line)
+        if hit is not None:
+            return hit
+        f, adv = self.fonts[font], self._adv
+        widths = []
+        for ch in line:
+            w = adv.get(ch)
+            if w is None:
+                w = adv[ch] = float(f.getlength(ch))
+            widths.append(w)
+        offs = np.zeros(len(line) + 1, np.float32)
+        np.cumsum(widths, out=offs[1:])
+        total = float(f.getlength(line)) if line else 0.0
+        if offs[-1] > 0 and total > 0:
+            offs *= total / offs[-1]
+        if len(self._offsets_cache) > 256:
+            self._offsets_cache.clear()
+        self._offsets_cache[line] = offs
+        return offs
+
     # -- sprites --------------------------------------------------------------
 
     def _sprite(self, name: str) -> np.ndarray:
@@ -376,18 +589,45 @@ class PillRenderer:
 
     # -- frame ----------------------------------------------------------------
 
-    def render(self, width: float, ops: Sequence[tuple] = (), opacity: float = 1.0) -> np.ndarray:
-        """Render one frame → ``(h, w, 4)`` uint8 premultiplied BGRA (canvas incl. shadow margins)."""
+    def render(self, width: float, ops: Sequence[tuple] = (), opacity: float = 1.0,
+               height: float | None = None, radius: float | None = None) -> np.ndarray:
+        """Render one frame → ``(h, w, 4)`` uint8 premultiplied BGRA (canvas incl. shadow margins).
+
+        ``height``/``radius`` (or a ``("card", height, radius)`` op) turn the pill into
+        a rounded card whose header row is the top ``self.h`` px.
+        """
+        for op in ops:
+            if op and op[0] == "card":
+                height, radius = op[1], op[2]
         wi = self._wi(width)
+        ph = self._hi(height)
+        y0, x0 = self.mt, self.mx
+        card = ph != self.h or (radius is not None and radius < self.h / 2.0 - 0.25)
+        if card:
+            # Card: draw straight over a float copy of the glass (half the full-area passes of
+            # the pill path). Header content sits well inside the glass and the caption op
+            # clips itself to the hairline, so no coverage clip is needed.
+            r = min(float(radius if radius is not None else self.card_r), ph / 2.0, wi / 2.0)
+            out, region = self._card_canvas(wi, ph, r)
+            for op in ops:
+                try:
+                    getattr(self, "_op_" + op[0])(region, *op[1:])
+                except Exception:
+                    log.exception("overlay: draw op %r failed", op[0])
+            region *= 255.0
+            region += 0.5
+            out[y0:y0 + ph, x0:x0 + wi] = region
+            opacity = min(1.0, max(0.0, float(opacity)))
+            if opacity < 1.0:
+                out = ((out.astype(np.uint16) * int(round(opacity * 256))) >> 8).astype(np.uint8)
+            return out
         base, cov, base_u8 = self._base_for(wi)
-        ph = self.h
         content = np.zeros((ph, wi, 4), np.float32)
         for op in ops:
             try:
                 getattr(self, "_op_" + op[0])(content, *op[1:])
             except Exception:
                 log.exception("overlay: draw op %r failed", op[0])
-        y0, x0 = self.mt, self.mx
         content *= cov[y0:y0 + ph, x0:x0 + wi, None]             # clip content to the glass
         region = base[y0:y0 + ph, x0:x0 + wi] * (1.0 - content[..., 3:4])
         region += content
@@ -400,10 +640,76 @@ class PillRenderer:
             out = ((out.astype(np.uint16) * int(round(opacity * 256))) >> 8).astype(np.uint8)
         return out
 
-    def render_image(self, width: float, ops: Sequence[tuple] = (), opacity: float = 1.0) -> Image.Image:
-        return frame_to_image(self.render(width, ops, opacity))
+    def render_image(self, width: float, ops: Sequence[tuple] = (), opacity: float = 1.0,
+                     height: float | None = None, radius: float | None = None) -> Image.Image:
+        return frame_to_image(self.render(width, ops, opacity, height, radius))
 
     # -- ops ------------------------------------------------------------------
+
+    def _op_card(self, buf, height, radius) -> None:
+        pass                                                      # consumed by render()
+
+    def _op_caption(self, buf, x, clip_top, clip_bottom, band, fade_top, alpha, rgba, rgba_muted, lines) -> None:
+        if alpha <= 0.002 or not lines:
+            return
+        bh, bw = buf.shape[:2]
+        hair = int(self.hair)
+        # stay inside the hairline; while the card is still springing wider than the
+        # pill, text running past the right edge is cut with a soft reveal, not a hard edge
+        ct, cb = max(hair, int(round(clip_top))), min(bh - hair, int(round(clip_bottom)) - hair)
+        if ct >= cb:
+            return
+        right = float(bw - hair) - 2.0 * self.scale
+        soft = 10.0 * self.scale
+        ox = int(round(x))
+        c_text = _premul_color(rgba)
+        c_mute = _premul_color(rgba_muted)
+        band = max(1.0, float(band))
+        for text, base_y, char_a, char_m in lines:
+            if not text:
+                continue
+            m, l, t = self._text_mask(text, "caption")
+            mh, mw = m.shape
+            gx, gy = ox + l, int(round(base_y)) + t
+            ya, yb = max(gy, ct), min(gy + mh, cb)
+            xa, xb = max(gx, hair), min(gx + mw, int(right))
+            if ya >= yb or xa >= xb:
+                continue
+            sub = m[ya - gy:yb - gy, xa - gx:xb - gx]
+            # vertical: overall alpha × the top fade (older text recedes under the header)
+            row = np.full(yb - ya, alpha, np.float32)
+            if fade_top > 0.0:
+                u = np.clip((np.arange(ya, yb, dtype=np.float32) + 0.5 - ct) / band, 0.0, 1.0)
+                ramp = u * u * (3.0 - 2.0 * u)
+                row *= 1.0 - fade_top * (1.0 - ramp)
+            edge = None
+            if xb > right - soft:
+                edge = np.clip((right - (np.arange(xa, xb, dtype=np.float32) + 0.5)) / soft, 0.0, 1.0)
+            if char_a is None and char_m is None:
+                mask = sub * row[:, None]
+                if edge is not None:
+                    mask *= edge[None, :]
+                _blend_mask(buf, mask, xa, ya, c_text)
+                continue
+            # horizontal: per-character alpha / tentative color, mapped onto pixel columns
+            offs = self.char_offsets(text)
+            cols = np.arange(xa, xb, dtype=np.float32) + 0.5 - ox
+            idx = np.clip(np.searchsorted(offs, cols, side="right") - 1, 0, len(text) - 1)
+            mask = sub * row[:, None]
+            if edge is not None:
+                mask *= edge[None, :]
+            if char_a is not None:
+                mask = mask * np.asarray(char_a, np.float32)[idx][None, :]
+            region = buf[ya:yb, xa:xb]
+            if char_m is None:
+                region *= 1.0 - mask[..., None] * c_text[3]
+                region += mask[..., None] * c_text
+            else:
+                mk = np.asarray(char_m, np.float32)[idx][:, None]
+                col = c_text + (c_mute - c_text) * mk                     # (w, 4)
+                mm = mask[..., None]
+                region *= 1.0 - mm * col[None, :, 3:4]
+                region += mm * col[None, :, :]
 
     def _op_dot(self, buf, cx, radius, rgba, alpha) -> None:
         if alpha <= 0.002 or radius <= 0:
@@ -580,6 +886,38 @@ class _Layer:
         return self.frozen if self.frozen is not None else max(0.0, now - self.started)
 
 
+_NEVER = float("inf")      # conf time of a tentative (unconfirmed) character
+_LONG_AGO = -1e9
+
+
+class _Caption:
+    """Live-caption display state: text, per-char fade/confirm times and wrapped lines."""
+
+    def __init__(self) -> None:
+        self.active = False                  # logically shown (cleared → False, display fades out)
+        self.text = ""                       # displayed text (normalized, single-spaced)
+        self.born = np.zeros(0, np.float64)  # per char: when it (re)appeared
+        self.delay = np.zeros(0, np.float64) # per char: stagger delay within its run
+        self.conf = np.zeros(0, np.float64)  # per char: when confirmed (inf = tentative last word)
+        self.lines: list[tuple[int, int]] = []
+        self.wrap_w: float | None = None
+        self.dirty_from: int | None = None   # relayout from this char index (None = clean)
+        self.snap_scroll = False
+        self.alpha = _Tween(0.0)
+        self.scroll = _Tween(0.0)            # in lines
+
+    def reset(self) -> None:
+        self.__init__()
+
+
+def _word_starts(words: list[str]) -> list[int]:
+    out, pos = [], 0
+    for w in words:
+        out.append(pos)
+        pos += len(w) + 1
+    return out
+
+
 def format_hint(hint: str) -> str:
     """``"ctrl+alt+space"`` → ``"Ctrl + Alt + Space"``; free text is returned unchanged."""
     hint = (hint or "").strip()
@@ -624,6 +962,10 @@ class OverlayAnimator:
         vary = np.array([1.0, .74, .90, .62, .85, .70, .95, .66, .82, .74, .90, .68], np.float32)
         self._weight = (0.26 + 0.74 * np.exp(-(self._dist / 7.0) ** 2)) * vary[self._age % len(vary)]
         self._pos = j / (N_BARS - 1)
+        self._caption = _Caption()
+        self.height = _Tween(float(renderer.h))      # card height (== r.h while a plain pill)
+        self._h_goal = float(renderer.h)
+        self.card_max_w: float | None = None         # physical px; set from the monitor work area
 
     # -- configuration ------------------------------------------------------
 
@@ -637,6 +979,10 @@ class OverlayAnimator:
         self.width.target *= k
         self.slide.v0 *= k
         self.slide.v1 *= k
+        self.height.v0 = max(float(renderer.h), self.height.v0 * k)
+        self.height.v1 = max(float(renderer.h), self.height.v1 * k)
+        self._h_goal = max(float(renderer.h), self._h_goal * k)
+        self._caption.wrap_w = None                  # fonts changed → full relayout
         self.r = renderer
 
     # -- queries ---------------------------------------------------------------
@@ -656,6 +1002,9 @@ class OverlayAnimator:
         self.visible = True
         if fresh:
             self.layers.clear()
+            self._caption.reset()
+            self.height.set(self.r.h)
+            self._h_goal = float(self.r.h)
             self.opacity.set(0.0).to(1.0, now, ENTER_S)
             if self.reduced:
                 self.slide.set(0.0)
@@ -667,6 +1016,7 @@ class OverlayAnimator:
             if self.opacity.v1 < 1.0:              # interrupted exit → fade back, no slide
                 self.opacity.to(1.0, now, ENTER_S * (1.0 - self.opacity.value(now)))
                 self.slide.to(0.0, now, ENTER_S)
+            self._clear_caption(now)               # (no-op unless a hide() left a frozen caption)
         return fresh
 
     def _push(self, now: float, layer: _Layer, fresh: bool) -> None:
@@ -689,6 +1039,7 @@ class OverlayAnimator:
 
     def show_recording(self, now: float, hint: str = "") -> None:
         hint = format_hint(hint)
+        self._clear_caption(now)                 # a new session starts with an empty caption
         top = self.top
         if (top is not None and top.kind == "live" and top.morph.v1 == 0.0
                 and top.alpha.v1 == 1.0 and self.visible):
@@ -717,6 +1068,7 @@ class OverlayAnimator:
         self.hide_at = None
 
     def _notice(self, now: float, kind: str, text: str, hold: float) -> None:
+        self._clear_caption(now)
         fresh = self._appear(now)
         text = self.r.fit_text(text)
         spinner = kind == "message" and text.rstrip().endswith(("…", "..."))
@@ -734,11 +1086,95 @@ class OverlayAnimator:
 
     def hide(self, now: float) -> None:
         self.hide_at = None
+        # Logically cleared now, but the text stays frozen on screen while the card fades out.
+        self._caption.active = False
         if not self.visible:
             return
         self.visible = False
         self.opacity.to(0.0, now, EXIT_S)
         self.slide.to(0.0 if self.reduced else SLIDE_OUT * self.r.scale, now, EXIT_S)
+
+    # -- live caption ------------------------------------------------------------
+
+    @property
+    def caption_text(self) -> str:
+        """The caption currently shown ("" when none)."""
+        return self._caption.text if self._caption.active else ""
+
+    def _clear_caption(self, now: float) -> None:
+        c = self._caption
+        c.active = False
+        if c.text and c.alpha.v1 > 0.0:
+            if self.reduced or self.is_hidden(now):
+                c.reset()
+            else:
+                c.alpha.to(0.0, now, XFADE_OUT_S)
+
+    def set_caption(self, now: float, text: str) -> None:
+        """Show ``text`` (the full transcript so far) under the live header; "" clears it.
+
+        Ignored unless the pill is visible in the recording/transcribing state. Only the
+        changed words (vs the previous caption) fade in; the newest word stays muted
+        until the next update confirms it.
+        """
+        text = " ".join(str(text or "").split())
+        if not text:
+            self._clear_caption(now)
+            return
+        top = self.top
+        if not self.visible or top is None or top.kind != "live" or top.alpha.v1 < 1.0:
+            return
+        c = self._caption
+        if c.active and text == c.text:
+            return
+        old = c.text if c.active else ""
+        if not c.active:
+            c.reset()
+            c.snap_scroll = True
+            c.alpha.set(1.0)
+        c.active = True
+
+        n = len(text)
+        born = np.full(n, now, np.float64)
+        delay = np.zeros(n, np.float64)
+        conf = np.full(n, now, np.float64)
+        # common char prefix (snapped back to a word start) is untouched; diff the rest by words
+        p = 0
+        lim = min(len(old), n)
+        while p < lim and old[p] == text[p]:
+            p += 1
+        div = p
+        p = old.rfind(" ", 0, p) + 1                     # back to the start of the diverging word
+        if p > 0:
+            born[:p], delay[:p], conf[:p] = c.born[:p], c.delay[:p], c.conf[:p]
+        ow = old[p:].split(" ") if old[p:] else []
+        nw = text[p:].split(" ") if text[p:] else []
+        os_, ns_ = _word_starts(ow), _word_starts(nw)
+        fresh_runs: list[tuple[int, int]] = []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ow, nw, autojunk=False).get_opcodes():
+            if j1 == j2:
+                continue
+            a, b = p + ns_[j1], p + ns_[j2 - 1] + len(nw[j2 - 1])
+            if tag == "equal":
+                oa = p + os_[i1]
+                born[a:b], delay[a:b], conf[a:b] = (c.born[oa:oa + b - a], c.delay[oa:oa + b - a],
+                                                     c.conf[oa:oa + b - a])
+            else:
+                fresh_runs.append((a, b))
+        conf[conf == _NEVER] = now                       # the previous tentative word survived → confirmed
+        for a, b in fresh_runs:
+            if b - a > 1:
+                delay[a:b] = CAP_STAGGER_S * np.arange(b - a) / (b - a - 1)
+        last = text.rfind(" ") + 1
+        if fresh_runs and fresh_runs[-1][1] == n:
+            conf[last:] = _NEVER                         # the newest word is tentative (muted)
+        if self.reduced:
+            born[:] = _LONG_AGO
+            conf[conf != _NEVER] = _LONG_AGO
+        c.text, c.born, c.delay, c.conf = text, born, delay, conf
+        c.dirty_from = div if c.dirty_from is None else min(c.dirty_from, div)
+        if not old:
+            c.wrap_w = None                              # fresh caption → full layout
 
     def feed_levels(self, values: Sequence[float]) -> None:
         """New mic levels since the last frame (any count, 0..1)."""
@@ -758,18 +1194,36 @@ class OverlayAnimator:
         if self.is_hidden(now):
             self.layers.clear()
             self.width.snap(self.width.target)
+            self._caption.reset()
+            self.height.set(self.r.h)
+            self._h_goal = float(self.r.h)
             return False
 
         self.layers = [L for L in self.layers if L.alpha.v1 > 0.0 or L.alpha.active(now)] or self.layers[-1:]
         live = next((L for L in self.layers if L.kind == "live"), None)
         if live is not None:
             self._update_bars(now, dt, live)
+        c = self._caption
+        if c.text and not c.active and c.alpha.value(now) <= 0.0 and self.visible:
+            c.reset()                                    # faded out → drop the text
+        if c.text and self.visible:
+            self._relayout_caption(now)
         top = self.top
-        if top is not None:
+        if top is not None and self.visible:             # (shape frozen while fading out after hide())
             self.width.target = self._layout_width(top, morph_target=True)
         self.width.step(dt)
+        if self.visible:
+            goal = self._height_goal()
+            if goal != self._h_goal:
+                self._h_goal = goal
+                if self.reduced:
+                    self.height.set(goal)
+                else:
+                    self.height.to(goal, now, CARD_S)
 
         moving = (self.opacity.active(now) or self.slide.active(now) or not self.width.settled
+                  or self.height.active(now) or c.alpha.active(now) or c.scroll.active(now)
+                  or self._caption_fading(now)
                   or any(L.alpha.active(now) or L.morph.active(now) for L in self.layers))
         continuous = any(L.kind == "live" or L.spinner for L in self.layers)
         return moving or continuous
@@ -821,12 +1275,76 @@ class OverlayAnimator:
         return {"lead": lead, "bars_x": bars_x, "text_x": text_x, "hint_x": hint_x,
                 "timer": timer, "rec_w": rec_w, "trn_w": trn_w}
 
+    # caption card geometry
+
+    def _captioning(self) -> bool:
+        top = self.top
+        return self._caption.active and top is not None and top.kind == "live"
+
+    def card_width(self) -> float:
+        """Fixed card width while captioning (physical px)."""
+        w = CARD_W * self.r.scale
+        if self.card_max_w:
+            w = min(w, float(self.card_max_w))
+        return float(max(self.r.min_width, math.floor(w)))
+
+    def _caption_wrap_width(self) -> float:
+        return self.card_width() - 2 * CAP_PAD_X * self.r.scale
+
+    def _relayout_caption(self, now: float) -> None:
+        c, r = self._caption, self.r
+        ww = self._caption_wrap_width()
+        if c.wrap_w != ww or not c.lines:
+            c.lines = r.wrap_caption(c.text, ww)
+        elif c.dirty_from is not None:
+            # greedy wrap is deterministic from a line start: keep every line before the
+            # one preceding the change (the changed word might now fit one line up)
+            starts = [a for a, _ in c.lines]
+            k = max(0, bisect.bisect_right(starts, c.dirty_from) - 2)
+            c.lines = c.lines[:k] + r.wrap_caption(c.text, ww, c.lines[k][0] if k < len(c.lines) else 0)
+        else:
+            return
+        c.wrap_w = ww
+        c.dirty_from = None
+        target = float(max(0, len(c.lines) - CAP_MAX_LINES))
+        if c.snap_scroll or self.reduced:
+            c.scroll.set(target)
+            c.snap_scroll = False
+        elif target != c.scroll.v1:
+            c.scroll.to(target, now, CARD_S)
+
+    def _height_goal(self) -> float:
+        h = float(self.r.h)
+        if not self._captioning() or not self._caption.lines:
+            return h
+        n = min(len(self._caption.lines), CAP_MAX_LINES)
+        s = self.r.scale
+        return float(round(CAP_TOP * s) + n * self.r.cap_lh + round(CAP_PAD_B * s))
+
+    def _caption_fading(self, now: float) -> bool:
+        c = self._caption
+        if not c.text or c.alpha.value(now) <= 0.0:
+            return False
+        if c.born.size and (now - c.born - c.delay).min() < CAP_FADE_S:
+            return True
+        finite = c.conf[np.isfinite(c.conf)]
+        return bool(finite.size and (now - finite).min() < CAP_FADE_S)
+
+    def card_shape(self, now: float) -> tuple[float, float]:
+        """``(height, radius)``: the pill's radius tightens to CARD_R as the card grows."""
+        r = self.r
+        hgt = max(float(r.h), self.height.value(now))
+        k = _smoothstep((hgt - r.h) / max(1.0, r.cap_lh * 0.9))
+        return hgt, r.h / 2.0 + (r.card_r - r.h / 2.0) * k
+
     def _layout_width(self, layer: _Layer, morph_target: bool = False) -> float:
         r, s = self.r, self.r.scale
         if layer.kind == "live":
             g = self._live_geometry(layer)
             m = layer.morph.v1 if morph_target else layer.morph.value(self._last or 0.0)
             w = g["rec_w"] + (g["trn_w"] - g["rec_w"]) * m
+            if self._captioning():
+                w = max(w, self.card_width())
         else:
             text_x = LEAD_CX * s + ICON_D * s / 2 + GAP_ICON * s
             w = text_x + r.measure(layer.text, "text") + PAD_END * s
@@ -870,8 +1388,45 @@ class OverlayAnimator:
                                 icon_cx, a))
                 text_x = icon_cx + ICON_D * s / 2 + GAP_ICON * s
                 ops.append(("text", text_x, L.text, "text", c["text"], a))
+        hgt, radius = self.card_shape(now)
+        if hgt - r.h >= 0.5:
+            ops.insert(0, ("card", hgt, radius))
+            cap = self._caption_op(now, hgt)
+            if cap is not None:
+                ops.append(cap)
         op = self.opacity.value(now)
         return self.width.x, op, self.slide.value(now), ops
+
+    def _caption_op(self, now: float, hgt: float) -> tuple | None:
+        cs, r = self._caption, self.r
+        alpha = cs.alpha.value(now)
+        if alpha <= 0.0 or not cs.lines:
+            return None
+        s, lh = r.scale, r.cap_lh
+        top = round(CAP_TOP * s)
+        sc = cs.scroll.value(now)
+        lines = []
+        for i in range(max(0, int(math.floor(sc))), len(cs.lines)):
+            y_box = top + (i - sc) * lh
+            if y_box >= hgt:
+                break
+            a, b = cs.lines[i]
+            ca = cm = None
+            if not self.reduced:
+                t = (now - cs.born[a:b] - cs.delay[a:b]) / CAP_FADE_S
+                if t.min() < 1.0:
+                    ca = np.interp(t, _EASE_X, _EASE_Y).astype(np.float32)
+            conf = cs.conf[a:b]
+            if (now - conf).min() < CAP_FADE_S:                  # tentative (inf) or just confirmed
+                u = np.clip((now - conf) / CAP_FADE_S, 0.0, 1.0)
+                cm = (1.0 - u * u * (3.0 - 2.0 * u)).astype(np.float32)
+            lines.append((cs.text[a:b], y_box + r.cap_base, ca, cm))
+        if not lines:
+            return None
+        fade_top = min(1.0, max(0.0, sc))                        # older text recedes once it overflows
+        c = r.colors
+        return ("caption", CAP_PAD_X * s, top, hgt, lh * 1.45, fade_top, alpha, c["text"], c["text_muted"],
+                tuple(lines))
 
     def render(self, now: float) -> np.ndarray:
         w, op, _, ops = self.scene(now)
@@ -1287,6 +1842,15 @@ class Overlay:
     def show_transcribing(self) -> None:
         self._post("transcribing")
 
+    def set_caption(self, text: str) -> None:
+        """Live transcript so far (full text, may revise earlier words); "" clears it.
+
+        Shown under the header while recording/transcribing; cleared automatically by
+        show_recording/show_done/show_error/show_message/hide. Cheap: enqueue + wake —
+        diffing, wrapping and rasterizing all happen on the UI thread.
+        """
+        self._post("caption", str(text or ""))
+
     def show_done(self, text: str) -> None:
         self._post("done", str(text or ""))
 
@@ -1347,9 +1911,13 @@ class Overlay:
                     anim.set_renderer(renderer)
                     st["dirty"] = True
 
+            def set_work(work: tuple[int, int, int, int]) -> None:
+                st["work"] = work
+                anim.card_max_w = max(1, work[2] - work[0]) * CARD_MAX_FRAC
+
             def anchor() -> None:
                 work, dpi = _monitor_at_cursor()
-                st["work"] = work
+                set_work(work)
                 anim.reduced = _reduced_motion()
                 ensure_renderer(dpi / 96.0)
 
@@ -1371,6 +1939,8 @@ class Overlay:
                         anim.show_recording(now, *args)
                     elif cmd == "transcribing":
                         anim.show_transcribing(now)
+                    elif cmd == "caption":
+                        anim.set_caption(now, *args)
                     elif cmd == "done":
                         anim.show_done(now, *args)
                     elif cmd == "error":
@@ -1392,7 +1962,7 @@ class Overlay:
                     ensure_renderer(renderer.scale)
                     if not anim.is_hidden(now):
                         work, _ = _monitor_at_cursor()
-                        st["work"] = work
+                        set_work(work)
                         st["dirty"] = True
 
                 # 3) animate + present
@@ -1429,11 +1999,12 @@ class Overlay:
                             s = renderer.scale
                             l, t, r_, b = st["work"]
                             wi = renderer._wi(w)
+                            card_h = frame.shape[0] - renderer.mt - renderer.mb   # == h unless captioning
                             x = int(round((l + r_) / 2.0 - renderer.mx - wi / 2.0))
-                            if self._position == "top":
+                            if self._position == "top":                       # top edge fixed: grows down
                                 pill_top = t + EDGE_MARGIN * s - off
-                            else:
-                                pill_top = b - EDGE_MARGIN * s - renderer.h + off
+                            else:                                             # bottom edge fixed: grows up
+                                pill_top = b - EDGE_MARGIN * s - card_h + off
                             win.present(frame, x, int(round(pill_top - renderer.mt)))
                             st["dirty"] = False
                             render_errors = 0

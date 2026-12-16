@@ -298,6 +298,7 @@ class SpeakkkkApp:
         self._recorder_stale = False
         self._last_target: int = 0
         self._devices_cache: tuple[float, list[str]] | None = None
+        self._live: Any = None  # LiveCaptioner while recording with live captions on
 
         self._jobs: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._worker: threading.Thread | None = None
@@ -365,6 +366,7 @@ class SpeakkkkApp:
             was_recording = self._recording
             self._recording = False
         log.info("quitting")
+        self._stop_live()
         if self._unsubscribe:
             self._unsubscribe()
         self._safe("hotkeys.stop", self.hotkeys.stop)
@@ -474,6 +476,7 @@ class SpeakkkkApp:
         log.info("recording started")
         self._sound("start")
         self._ov("show_recording", self._hotkey_hint())
+        self._start_live()
         self._refresh_tray()
         return True
 
@@ -494,6 +497,7 @@ class SpeakkkkApp:
                 audio, error = None, exc
             else:
                 error = None
+        self._stop_live()
         if error is not None:
             log.exception("recorder.stop failed", exc_info=error)
             self._fail(f"Recording failed: {error}")
@@ -530,11 +534,55 @@ class SpeakkkkApp:
             self._last_stop = self._clock()
             self._safe("hotkeys.set_recording", self.hotkeys.set_recording, False)
             self._safe("recorder.cancel", self.recorder.cancel)
+        self._stop_live()
         log.info("recording cancelled")
         self._sound("cancel")
         self._ov("show_message", "Cancelled")
         self._refresh_tray()
         return True
+
+    # ── live captions ────────────────────────────────────────────────────
+
+    def _start_live(self) -> None:
+        """Begin re-transcribing the recording continuously for the overlay caption."""
+        cfg = self.store.cfg
+        if not (cfg.live_captions and cfg.overlay):
+            return
+        if not callable(getattr(self.recorder, "snapshot", None)) or not callable(
+            getattr(self.overlay, "set_caption", None)
+        ):
+            return
+        from speakkkk.config import Config
+        from speakkkk.live import LiveCaptioner
+
+        pp = self.deps.postprocess
+        live_cfg = Config.from_dict({**cfg.to_dict(), "trailing_space": False})
+
+        def get_transcriber() -> Any:
+            t = self.transcriber
+            return t if callable(getattr(t, "transcribe_live", None)) else None
+
+        live = LiveCaptioner(
+            get_transcriber,
+            self.recorder.snapshot,
+            self._on_caption,
+            base_prompt=self._safe("build_initial_prompt", pp.build_initial_prompt, cfg),
+            process=lambda text: pp.process(text, live_cfg),
+        )
+        self._live = live
+        live.start()
+
+    def _stop_live(self) -> None:
+        live, self._live = self._live, None
+        if live is not None:
+            live.stop()
+            if live.pass_times:
+                avg = sum(live.pass_times) / len(live.pass_times)
+                log.info("live captions: %d updates, %.0f ms per update", len(live.pass_times), avg * 1000)
+
+    def _on_caption(self, text: str) -> None:
+        if self._recording:
+            self._ov("set_caption", text)
 
     def _on_level(self, level: float) -> None:
         # Audio thread: must stay cheap and lock-free.

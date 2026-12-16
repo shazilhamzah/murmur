@@ -544,9 +544,10 @@ def test_max_length_auto_stops(h):
     h.app.start_dictation()
     h.rec.on_max_reached()
     deadline = time.time() + 2
-    while h.app.is_recording and time.time() < deadline:
+    # The stop runs on its own thread: wait for the result, not just for recording
+    # to end (wait_idle() could otherwise queue ahead of the transcription job).
+    while not h.inj.injected and time.time() < deadline:
         time.sleep(0.01)
-    h.app.wait_idle()
     assert h.inj.injected == ["Hello world "]
 
 
@@ -786,3 +787,59 @@ def test_real_hotkey_manager_end_to_end():
     harness.app.wait_idle()
     assert harness.inj.injected == ["Hello world ", "Again "]
     harness.app.quit()
+
+
+# ── live captions ────────────────────────────────────────────────────────────
+
+
+class LiveRecorder(FakeRecorder):
+    def snapshot(self, since=0.0):
+        return np.ones(SR, dtype=np.float32) * 0.1, 0.0
+
+
+def _live_harness(**cfg_changes):
+    harness = Harness(Config(**cfg_changes))
+    harness.deps.recorder_factory = LiveRecorder
+    harness.app.recorder = harness.app._make_recorder(harness.store.cfg)
+    FakeTranscriber.transcribe_live = lambda self, audio, prompt=None, timestamps=False: [(0.0, 1.0, "live words")]
+    harness.app.start()
+    assert harness.app.wait_idle()
+    return harness
+
+
+def _wait(cond, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline and not cond():
+        time.sleep(0.01)
+    return cond()
+
+
+def test_live_captions_reach_overlay_and_stop_with_recording():
+    h = _live_harness()
+    try:
+        assert h.app.start_dictation()
+        assert _wait(lambda: ("set_caption", "Live words") in h.ov.calls)
+        h.clock.advance(1.5)
+        assert h.app.stop_dictation()
+        assert h.app._live is None
+        n = sum(1 for c in h.ov.calls if c[0] == "set_caption")
+        time.sleep(0.1)
+        assert sum(1 for c in h.ov.calls if c[0] == "set_caption") == n
+        assert h.app.wait_idle()
+        assert h.inj.injected == ["Hello world "]  # the paste still comes from the full pass
+    finally:
+        h.app.quit()
+        del FakeTranscriber.transcribe_live
+
+
+def test_live_captions_can_be_turned_off():
+    h = _live_harness(live_captions=False)
+    try:
+        assert h.app.start_dictation()
+        time.sleep(0.15)
+        assert h.app._live is None
+        assert not any(c[0] == "set_caption" for c in h.ov.calls)
+        h.app.cancel_dictation()
+    finally:
+        h.app.quit()
+        del FakeTranscriber.transcribe_live

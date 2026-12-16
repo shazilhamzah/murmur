@@ -1,3 +1,4 @@
+import math
 import sys
 import threading
 import time
@@ -260,3 +261,300 @@ def test_start_stop_lifecycle_and_threading():
     time.sleep(0.05)
     o.stop()
     assert o._thread is None
+
+
+# ── live captions ────────────────────────────────────────────────────────────
+
+LONG = ("so I was thinking we should refactor the auth middleware to use the new session store and then "
+        "add integration tests for the login flow because the old implementation keeps timing out")
+
+
+def _captioning(mode="dark", scale=1.0, text=LONG, run=0.6, reduced=False):
+    anim = OverlayAnimator(PillRenderer(mode, scale), reduced_motion=reduced)
+    anim.show_recording(0.0, "ctrl+alt+space")
+    t = 0.0
+    for _ in range(6):
+        t += DT
+        anim.tick(t)
+    anim.set_caption(t, text)
+    end = t + run
+    while t < end:
+        t += DT
+        anim.feed_levels([0.5])
+        anim.tick(t)
+    return anim, t
+
+
+def test_set_caption_before_start_and_after_stop_is_noop():
+    o = Overlay()
+    o.set_caption("hello there")
+    o.set_caption("")
+    o.set_caption(None)                                            # type: ignore[arg-type]
+    o.start()
+    o.stop()
+    o.set_caption("after stop")
+    assert o._cmds.empty() or not o._running
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 2.0])
+@pytest.mark.parametrize("mode", ["dark", "light"])
+def test_caption_card_sizes(mode, scale):
+    r = PillRenderer(mode, scale)
+    anim, t = _captioning(mode, scale, "short caption")
+    w, op, off, ops = anim.scene(t)
+    card = [o for o in ops if o[0] == "card"]
+    assert card and any(o[0] == "caption" for o in ops)
+    hgt, radius = card[0][1], card[0][2]
+    lh = anim.r.cap_lh
+    expect_h = round(ov.CAP_TOP * scale) + lh + round(ov.CAP_PAD_B * scale)
+    assert hgt == pytest.approx(expect_h)                          # one line
+    assert radius == pytest.approx(ov.CARD_R * scale)
+    assert w == pytest.approx(anim.card_width())
+    assert anim.card_width() == pytest.approx(math.floor(ov.CARD_W * scale))
+    frame = anim.r.render(w, ops, op)
+    cw, ch = anim.r.canvas_size(w, hgt)
+    assert frame.shape == (ch, cw, 4)
+    assert ch == round(hgt) + anim.r.mt + anim.r.mb
+    assert (frame[..., :3] <= frame[..., 3:4]).all()
+    assert frame[0, 0, 3] == 0 and frame[-1, -1, 3] == 0
+    # 3 lines max, then the card stops growing
+    anim2, t2 = _captioning(mode, scale, LONG * 3)
+    assert len(anim2._caption.lines) > ov.CAP_MAX_LINES
+    h3 = round(ov.CAP_TOP * scale) + 3 * lh + round(ov.CAP_PAD_B * scale)
+    assert anim2.card_shape(t2)[0] == pytest.approx(h3)
+    assert anim2._caption.scroll.value(t2) == len(anim2._caption.lines) - ov.CAP_MAX_LINES
+    w2, op2, _, ops2 = anim2.scene(t2)
+    cap = next(o for o in ops2 if o[0] == "caption")
+    assert cap[5] == 1.0                                           # top line fades when overflowing
+    assert anim2.r.render(w2, ops2, op2).shape[0] == round(h3) + anim2.r.mt + anim2.r.mb
+
+
+def test_card_width_clamped_to_work_area():
+    anim, t = _captioning(scale=1.0)
+    anim.card_max_w = 1024 * ov.CARD_MAX_FRAC
+    assert anim.card_width() == math.floor(1024 * ov.CARD_MAX_FRAC)
+    for _ in range(40):
+        t += DT
+        anim.tick(t)
+    assert anim.width.x == pytest.approx(anim.card_width())
+    wrap_w = anim.card_width() - 2 * ov.CAP_PAD_X
+    for a, b in anim._caption.lines:                               # relaid out at the new width
+        assert anim.r.measure(anim._caption.text[a:b], "caption") <= wrap_w + 1
+
+
+def test_card_grows_up_and_collapses_smoothly():
+    anim, t = _captioning(text="one line")
+    h1 = anim.card_shape(t)[0]
+    anim.set_caption(t, LONG)
+    for _ in range(3):
+        t += DT
+        anim.tick(t)
+    mid = anim.card_shape(t)[0]
+    assert h1 < mid < anim._h_goal                                 # eases, doesn't jump
+    for _ in range(30):
+        t += DT
+        anim.tick(t)
+    assert anim.card_shape(t)[0] == anim._h_goal > h1
+
+
+@pytest.mark.parametrize("clear", ["recording", "done", "error", "message", "hide", "empty"])
+def test_caption_cleared_by_state_changes(clear):
+    anim, t = _captioning()
+    assert anim.caption_text == " ".join(LONG.split())
+    {"recording": lambda: anim.show_recording(t, "x"), "done": lambda: anim.show_done(t, "ok"),
+     "error": lambda: anim.show_error(t, "bad"), "message": lambda: anim.show_message(t, "hi"),
+     "hide": lambda: anim.hide(t), "empty": lambda: anim.set_caption(t, "")}[clear]()
+    assert anim.caption_text == ""
+    for _ in range(40):
+        t += DT
+        anim.tick(t)
+    if clear != "hide":
+        assert anim.card_shape(t)[0] == anim.r.h                   # back to a plain pill
+        w, op, off, ops = anim.scene(t)
+        assert not any(o[0] in ("card", "caption") for o in ops)
+    else:
+        assert anim.is_hidden(t)
+    # a new session starts empty
+    anim.show_recording(t, "x")
+    t += DT
+    anim.tick(t)
+    assert anim.caption_text == ""
+
+
+def test_caption_survives_transcribing_and_is_ignored_when_not_live():
+    anim, t = _captioning()
+    anim.show_transcribing(t)
+    for _ in range(20):
+        t += DT
+        anim.tick(t)
+    assert anim.caption_text and any(o[0] == "caption" for o in anim.scene(t)[3])
+    anim.show_done(t, "ok")
+    anim.set_caption(t, "late update")                             # after done: ignored
+    assert anim.caption_text == ""
+    fresh = OverlayAnimator(PillRenderer("dark", 1.0))
+    fresh.set_caption(0.0, "hidden")                               # hidden: ignored
+    assert fresh.caption_text == ""
+
+
+def test_only_changed_words_fade_and_last_word_is_tentative():
+    anim, t = _captioning(text="hello there my friend", run=0.5)
+    c = anim._caption
+    assert np.isinf(c.conf[-1])                                    # newest word tentative
+    old_born = c.born.copy()
+    anim.set_caption(t, "hello their my friend and more")         # revise one word, append two
+    assert (c.born[:5] == old_born[:5]).all()                      # "hello" untouched
+    assert c.born[6] == t                                          # "their" re-fades
+    i = c.text.index("my friend")
+    assert (c.born[i:i + 9] == old_born[i - 0:i + 9]).all()        # unchanged words keep their time
+    assert c.conf[i + 3] == t                                      # "friend" now confirmed
+    assert np.isinf(c.conf[-1]) and c.born[-1] == t
+    assert anim._caption_fading(t + 0.01)
+    assert not anim._caption_fading(t + ov.CAP_FADE_S + ov.CAP_STAGGER_S + 0.01)
+    # mid-fade the caption op carries per-char alpha
+    cap = next(o for o in anim.scene(t + 0.05)[3] if o[0] == "caption")
+    assert any(line[2] is not None and line[2].min() < 0.9 for line in cap[9])
+
+
+def test_reduced_motion_swaps_without_fades():
+    anim, t = _captioning(text="hello", run=0.05, reduced=True)
+    assert anim.card_shape(t)[0] == anim._h_goal                   # no height tween
+    anim.set_caption(t, "hello world and much more text " * 6)
+    t += DT
+    anim.tick(t)
+    assert anim.card_shape(t)[0] == anim._h_goal
+    assert not anim._caption.scroll.active(t)
+    cap = next(o for o in anim.scene(t)[3] if o[0] == "caption")
+    assert all(line[2] is None for line in cap[9])                 # no per-char fade
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 2.0])
+def test_wrap_breaks_long_words_without_overflow(scale):
+    r = PillRenderer("dark", scale)
+    width = 300 * scale
+    url = "https://example.com/" + "a-very-long-path-segment/" * 12 + "?q=1"
+    text = f"see {url} and {'x' * 200} done"
+    lines = r.wrap_caption(text, width)
+    assert len(lines) > 4
+    covered = "".join(text[a:b].replace(" ", "") for a, b in lines)
+    assert covered == text.replace(" ", "")                        # nothing lost, only spaces dropped
+    for a, b in lines:
+        assert b > a
+        assert r.measure(text[a:b], "caption") <= width
+    assert r.wrap_caption("", width) == []
+    assert r.wrap_caption("W", 1.0) == [(0, 1)]                    # never an empty/infinite loop
+
+
+def test_long_url_caption_renders_inside_card():
+    anim, t = _captioning(text="https://example.com/" + "segment/" * 40, run=0.5)
+    w, op, off, ops = anim.scene(t)
+    frame = anim.r.render(w, ops, op)
+    r = anim.r
+    # nothing drawn outside the glass: the shadow margins match the plain card canvas exactly
+    plain = r.render(w, [o for o in ops if o[0] == "card"], op)
+    assert np.array_equal(frame[:, :r.mx + 2], plain[:, :r.mx + 2])
+    assert np.array_equal(frame[:, -(r.mx + 2):], plain[:, -(r.mx + 2):])
+    assert not np.array_equal(frame, plain)
+
+
+def test_incremental_layout_matches_full_wrap_and_caches():
+    anim = OverlayAnimator(PillRenderer("dark", 1.25))
+    anim.show_recording(0.0)
+    t = 0.0
+    words = (LONG + " " + LONG).split()
+    for k in range(1, len(words) + 1):
+        text = " ".join(words[:k])
+        if k % 5 == 0:
+            text = text.replace("the", "a", 1)                    # early revisions too
+        anim.set_caption(t, text)
+        t += DT
+        anim.tick(t)
+        c = anim._caption
+        assert c.lines == anim.r.wrap_caption(c.text, anim._caption_wrap_width())
+    r = anim.r
+    line = c.text[c.lines[-1][0]:c.lines[-1][1]]
+    assert r.char_offsets(line) is r.char_offsets(line)            # per-line offsets cached
+    offs = r.char_offsets(line)
+    assert len(offs) == len(line) + 1 and offs[-1] == pytest.approx(r.measure(line, "caption"), abs=0.5)
+    assert np.all(np.diff(offs) >= 0)
+    assert r._text_mask(line, "caption")[0] is r._text_mask(line, "caption")[0]
+    # steady frames reuse the stitched card canvas
+    for _ in range(3):
+        t += DT
+        anim.tick(t)
+        anim.render(t)
+    n = len(r._card_tpl)
+    assert 1 <= len(r._card_cache) <= 3 and n >= 1
+    for _ in range(5):
+        t += DT
+        anim.tick(t)
+        anim.render(t)
+    assert len(r._card_tpl) == n
+
+
+def test_card_stitch_matches_exact_build():
+    r = PillRenderer("dark", 1.25)
+    for ph in (int(r.h * 2.2), 150, 260):
+        out, region = r._card_canvas(700, ph, r.card_r)
+        base, _ = r._build_base(700, ph, r.card_r)
+        exact = (base * 255.0 + 0.5).astype(np.uint8)
+        assert out.shape == exact.shape
+        assert np.abs(out.astype(int) - exact).max() <= 2
+        assert np.abs(region - base[r.mt:r.mt + ph, r.mx:r.mx + 700]).max() < 0.01
+
+
+def test_caption_frame_cost_is_small():
+    anim = OverlayAnimator(PillRenderer("dark", 1.25))
+    anim.show_recording(0.0, "ctrl+alt+space")
+    words = (LONG + " " + LONG).split()
+    t, k, nxt, times = 0.0, 0, 0.3, []
+    while t < 6.0:
+        t += DT
+        if t >= nxt and k < len(words):
+            k += 2
+            anim.set_caption(t, " ".join(words[:k]))
+            nxt = t + 0.2
+        anim.feed_levels([0.5])
+        t0 = time.perf_counter()
+        anim.tick(t)
+        anim.render(t)
+        times.append(time.perf_counter() - t0)
+    med = sorted(times[60:])[len(times[60:]) // 2]
+    assert med < 0.008, f"{med * 1000:.1f} ms median per caption frame"
+
+
+def test_set_renderer_rescales_caption():
+    anim, t = _captioning(text=LONG)
+    h1 = anim.card_shape(t)[0]
+    anim.set_renderer(PillRenderer("dark", 2.0))
+    for _ in range(30):
+        t += DT
+        anim.tick(t)
+    assert anim.card_shape(t)[0] == pytest.approx(
+        round(ov.CAP_TOP * 2) + min(3, len(anim._caption.lines)) * anim.r.cap_lh + round(ov.CAP_PAD_B * 2))
+    assert anim.card_shape(t)[0] > h1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 layered window")
+def test_window_captions_lifecycle():
+    o = Overlay(position="bottom")
+    o.start()
+    deadline = time.time() + 3
+    while o._hwnd is None and not o.failed and time.time() < deadline:
+        time.sleep(0.01)
+    o.show_recording("ctrl+alt+space")
+    words = LONG.split()
+    for k in range(1, len(words), 3):
+        o.set_caption(" ".join(words[:k]))
+        time.sleep(0.01)
+    o.set_position("top")
+    o.show_transcribing()
+    o.set_caption(LONG)
+    time.sleep(0.1)
+    o.show_done("ok")
+    o.set_caption("ignored")
+    time.sleep(0.05)
+    t0 = time.perf_counter()
+    o.stop()
+    assert time.perf_counter() - t0 < 2.5
+    assert o._thread is None and not o.failed
+    o.set_caption("after stop")

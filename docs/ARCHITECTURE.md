@@ -25,7 +25,9 @@ speakkkk/
   postprocess.py   process(text, cfg) -> str
   injector.py      TextInjector
   history.py       History
-  overlay.py       Overlay (floating status pill)
+  overlay.py       Overlay (floating status pill; grows into a live caption card)
+  live.py          LiveCaptioner: re-transcribes the recording back to back while you speak
+  install.py       desktop shortcut + start at login (python -m speakkkk --install)
   icons.py         tray icon images
   theme.py         design tokens as Python constants (shared by overlay + icons)
   ui/              settings & history window (local web UI)
@@ -113,6 +115,7 @@ class Overlay:
     def show_done(self, text: str) -> None  # brief confirmation, then auto-hide
     def show_error(self, message: str) -> None   # auto-hide
     def show_message(self, message: str) -> None # neutral info (e.g. "Loading model…"), auto-hide
+    def set_caption(self, text: str) -> None     # full live transcript so far; cleared by show_recording/done/error/message/hide
     def hide(self) -> None
     def set_position(self, position: str) -> None
     def set_theme(self, theme: str) -> None

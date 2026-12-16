@@ -1,14 +1,20 @@
 """Render every overlay state (dark + light) to PNGs, or show the real window.
 
-    python scripts/preview_overlay.py OUTDIR [--scale 2] [--live] [--seconds 8] [--capture]
+    python scripts/preview_overlay.py OUTDIR [--scale 2] [--only pill|captions]
+                                             [--live] [--live-captions] [--seconds 8] [--capture]
 
 PNG previews go through the exact code path the window uses
 (``OverlayAnimator`` → ``PillRenderer.render`` → premultiplied BGRA), driven by
 a simulated clock, then un-premultiplied for saving.
 
 Outputs: ``<theme>_<state>.png`` (transparent), ``sheet_<theme>.png`` (every
-state on a desktop-like backdrop), ``icons.png`` (tray icons, enlarged) and,
-with ``--live --capture``, ``live_*.png`` crops of the real on-screen window.
+state on a desktop-like backdrop), ``icons.png`` (tray icons, enlarged),
+``<theme>_caption_<state>.png`` + ``sheet_captions_<theme>.png`` (live-caption
+card states) and, with ``--live --capture``, ``live_*.png`` crops of the real
+on-screen window.
+
+``--live-captions`` shows the real window with a simulated, growing (and
+occasionally revised) transcript for ``--seconds``, then stops it.
 """
 
 from __future__ import annotations
@@ -31,6 +37,22 @@ from speakkkk.overlay import Overlay, OverlayAnimator, PillRenderer, frame_to_im
 
 DT = 1 / 60
 SAMPLE_TEXT = "Refactor the auth middleware to use the new session store and add tests"
+TRANSCRIPT = ("So I was thinking we should refactor the auth middleware to use the new session store, "
+              "then add integration tests for the login flow, because the old implementation keeps "
+              "timing out on slow networks and users have been complaining about it for weeks. "
+              "Let's make it the top priority for this sprint and ship it by Friday.")
+
+
+def transcript_steps(text: str = TRANSCRIPT, words_per_step: int = 2) -> list[str]:
+    """Growing partial transcripts, with a few model-style revisions of recent words."""
+    words = text.split()
+    out = []
+    for k in range(words_per_step, len(words) + words_per_step, words_per_step):
+        part = words[:k]
+        if k % 7 == 3 and len(part) > 2:                     # a tentative mishearing …
+            out.append(" ".join(part[:-1] + [part[-1].lower().rstrip(",.") + "s"]))
+        out.append(" ".join(part))                          # … that the next pass fixes
+    return out
 
 
 def speech_level(t: float, rng: random.Random) -> float:
@@ -103,6 +125,68 @@ def scenarios(mode: str, scale: float) -> list[tuple[str, Image.Image]]:
     return out
 
 
+def caption_scenarios(mode: str, scale: float) -> list[tuple[str, Image.Image]]:
+    """Live-caption card states, all through OverlayAnimator → PillRenderer.render."""
+    out = []
+    words = TRANSCRIPT.split()
+
+    def dictate(n_words: int, settle: float = 0.6, step_s: float = 0.22) -> Sim:
+        sim = Sim(mode, scale)
+        sim.anim.show_recording(sim.t, "ctrl+alt+space")
+        sim.speaking = True
+        sim.run(0.4)
+        for k in range(2, n_words + 2, 2):
+            sim.anim.set_caption(sim.t, " ".join(words[:min(k, n_words)]))
+            sim.run(step_s)
+        sim.run(settle)
+        return sim
+
+    out.append(("1_line", dictate(6).image()))
+    out.append(("2_lines", dictate(16).image()))
+    out.append(("3_lines", dictate(26).image()))
+    sim = dictate(len(words) - 8)
+    out.append(("overflow", sim.image()))
+    # mid-fade: an update just landed (new words + a revised tentative word), 70 ms in
+    sim.anim.set_caption(sim.t, " ".join(words[:len(words) - 5]) + " shipped")
+    sim.run(0.07)
+    out.append(("mid_fade", sim.image()))
+    sim.run(0.5)
+    out.append(("tentative_word", sim.image()))
+    # scrolling: a new line pushes the transcript up (~half-way through the ease)
+    sim = dictate(26, settle=0.6)
+    sim.anim.set_caption(sim.t, " ".join(words[:34]))
+    sim.run(0.05)
+    out.append(("scroll_midway", sim.image()))
+    # pill → card morph, ~90 ms after the first caption
+    sim = Sim(mode, scale)
+    sim.anim.show_recording(0.0, "ctrl+alt+space")
+    sim.speaking = True
+    sim.run(1.0)
+    sim.anim.set_caption(sim.t, " ".join(words[:5]))
+    sim.run(0.09)
+    out.append(("morph_midway", sim.image()))
+    # transcribing keeps the caption
+    sim = dictate(30)
+    sim.anim.show_transcribing(sim.t)
+    sim.speaking = False
+    sim.run(0.7)
+    out.append(("transcribing", sim.image()))
+    # long unbreakable word (URL) wraps by characters
+    sim = Sim(mode, scale)
+    sim.anim.show_recording(0.0, "ctrl+alt+space")
+    sim.run(0.3)
+    sim.anim.set_caption(sim.t, "open https://example.com/really/long/path/that/never/ends/"
+                                "with-a-query?and=parameters&that=go&on=forever ok")
+    sim.run(0.8)
+    out.append(("long_url", sim.image()))
+    # card collapses back into the pill on done
+    sim = dictate(20)
+    sim.anim.show_done(sim.t, "Refactor the auth middleware…")
+    sim.run(0.05)
+    out.append(("collapse_midway", sim.image()))
+    return out
+
+
 def backdrop(mode: str, w: int, h: int) -> Image.Image:
     """A soft, wallpaper-ish gradient so translucency and shadow read as on a desktop."""
     img = Image.new("RGB", (w, h))
@@ -149,6 +233,44 @@ def icons_sheet() -> Image.Image:
             out.alpha_composite(tray_icon(s, mode, 16), (x + 24, y + 112))
             x += 64 + 24
     return out
+
+
+def caption_frame_cost(scale: float) -> tuple[float, float]:
+    """Median / p95 ms per frame (tick + render) during a simulated dictation with captions."""
+    sim = Sim("dark", scale)
+    sim.anim.show_recording(0.0, "ctrl+alt+space")
+    sim.speaking = True
+    steps = transcript_steps()
+    times, nxt, i = [], 0.3, 0
+    while sim.t < 10.0:
+        sim.t += DT
+        if sim.t >= nxt and i < len(steps):
+            sim.anim.set_caption(sim.t, steps[i])
+            i += 1
+            nxt = sim.t + 0.22
+        sim.anim.feed_levels([speech_level(sim.t, sim.rng)])
+        t0 = time.perf_counter()
+        sim.anim.tick(sim.t)
+        w, op, off, ops = sim.anim.scene(sim.t)
+        sim.anim.r.render(w, ops, op)
+        times.append(time.perf_counter() - t0)
+    times = sorted(times[60:])
+    return times[len(times) // 2] * 1000, times[int(len(times) * 0.95)] * 1000
+
+
+def render_caption_pngs(outdir: Path, scale: float) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+    for mode in ("dark", "light"):
+        t0 = time.perf_counter()
+        shots = caption_scenarios(mode, scale)
+        for name, im in shots:
+            im.save(outdir / f"{mode}_caption_{name}.png")
+        sheet(mode, shots, scale).save(outdir / f"sheet_captions_{mode}.png")
+        print(f"{mode}: {len(shots)} caption states in {time.perf_counter() - t0:.2f}s")
+    for s in sorted({1.25, scale}):
+        med, p95 = caption_frame_cost(s)
+        print(f"caption frame cost @ {s:g}x: median {med:.2f} ms, p95 {p95:.2f} ms")
+    print(f"wrote caption PNGs to {outdir}")
 
 
 def render_pngs(outdir: Path, scale: float) -> None:
@@ -243,19 +365,72 @@ def live(seconds: float, capture_dir: Path | None, theme: str, position: str) ->
               f"thread_alive={alive}, threads={[t.name for t in threading.enumerate()]}")
 
 
+def live_captions(seconds: float, theme: str, position: str) -> None:
+    """Real window: recording with a growing, occasionally revised transcript, then transcribing → done."""
+    ov = Overlay(position=position, theme=theme)
+    ov.start()
+    stop = threading.Event()
+    rng = random.Random(3)
+    steps = transcript_steps()
+
+    def feed() -> None:
+        t0 = time.perf_counter()
+        while not stop.is_set():
+            ov.set_level(speech_level(time.perf_counter() - t0, rng))
+            time.sleep(1 / 30)
+
+    feeder = threading.Thread(target=feed, daemon=True)
+    feeder.start()
+    try:
+        print("live-captions: recording")
+        ov.show_recording("ctrl+alt+space")
+        time.sleep(0.4)
+        talk = max(1.0, seconds - 2.2)
+        period = talk / len(steps)                          # ≈ 3–6 updates/s for the default 8 s
+        print(f"live-captions: {len(steps)} caption updates, one every {period * 1000:.0f} ms")
+        t0 = time.perf_counter()
+        for i, text in enumerate(steps):
+            ov.set_caption(text)
+            time.sleep(max(0.0, t0 + (i + 1) * period - time.perf_counter()))
+        print("live-captions: transcribing")
+        ov.show_transcribing()
+        ov.set_caption(TRANSCRIPT)
+        time.sleep(0.9)
+        print("live-captions: done")
+        ov.show_done(TRANSCRIPT)
+        time.sleep(0.9)
+        ov.hide()
+        time.sleep(0.3)
+    finally:
+        stop.set()
+        t0 = time.perf_counter()
+        ov.stop()
+        alive = ov._thread is not None and ov._thread.is_alive()
+        print(f"live-captions: stopped in {(time.perf_counter() - t0) * 1000:.0f} ms, failed={ov.failed}, "
+              f"thread_alive={alive}, threads={[t.name for t in threading.enumerate()]}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("outdir", type=Path)
     ap.add_argument("--scale", type=float, default=2.0, help="DPI scale for PNGs (2 = 200%%)")
+    ap.add_argument("--only", choices=("pill", "captions"), help="render just one group of PNGs")
     ap.add_argument("--live", action="store_true", help="also show the real window cycling states")
+    ap.add_argument("--live-captions", action="store_true",
+                    help="show the real window with a simulated growing transcript")
     ap.add_argument("--seconds", type=float, default=8.0)
     ap.add_argument("--capture", action="store_true", help="with --live: save crops of the real window")
     ap.add_argument("--theme", default="dark")
     ap.add_argument("--position", default="bottom")
     args = ap.parse_args()
-    render_pngs(args.outdir, args.scale)
+    if args.only != "captions":
+        render_pngs(args.outdir, args.scale)
+    if args.only != "pill":
+        render_caption_pngs(args.outdir, args.scale)
     if args.live:
         live(args.seconds, args.outdir if args.capture else None, args.theme, args.position)
+    if args.live_captions:
+        live_captions(args.seconds, args.theme, args.position)
     return 0
 
 
