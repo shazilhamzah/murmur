@@ -31,6 +31,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--uninstall", action="store_true", help="remove start at login and the desktop shortcut")
     parser.add_argument("--hotkey", metavar="KEYS", help='set the hotkey, e.g. "page down+right" or "ctrl+alt+space"')
     parser.add_argument("--version", action="version", version=f"murmur {__version__}")
+    parser.add_argument("--smoke-test", metavar="PATH", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -113,8 +114,55 @@ def _setup_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _smoke_test(out_path: str) -> int:
+    """Verify frozen/runtime imports and bundled assets without starting the app."""
+    from pathlib import Path
+
+    dest = Path(out_path)
+    try:
+        import ctranslate2  # noqa: F401
+        import faster_whisper
+        import keyboard  # noqa: F401
+        import murmur
+        import murmur.app  # noqa: F401
+        import murmur.overlay  # noqa: F401
+        import murmur.ui.server  # noqa: F401
+        import numpy  # noqa: F401
+        import PIL  # noqa: F401
+        import pystray  # noqa: F401
+        import sounddevice  # noqa: F401
+
+        pkg_root = Path(murmur.__file__).parent
+        fw_root = Path(faster_whisper.__file__).parent
+        required = [
+            pkg_root / "ui" / "web" / "index.html",
+            pkg_root / "ui" / "web" / "app.js",
+            pkg_root / "assets" / "murmur.ico",
+            fw_root / "assets" / "silero_vad_v6.onnx",
+        ]
+        for path in required:
+            if not path.is_file():
+                raise FileNotFoundError(f"missing asset: {path}")
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(f"ok murmur {__version__}\n", encoding="utf-8")
+        return 0
+    except Exception as exc:
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(f"fail: {exc}\n", encoding="utf-8")
+        except Exception:
+            pass
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w")
+
     args = _parse_args(argv)
+    if args.smoke_test:
+        return _smoke_test(args.smoke_test)
 
     if sys.platform != "win32":
         _say("murmur only supports Windows.")
