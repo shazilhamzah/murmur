@@ -59,7 +59,7 @@ class LiveCaptioner:
     def start(self) -> None:
         if self._thread is not None:
             return
-        self._thread = threading.Thread(target=self._loop, name="speakkkk-live", daemon=True)
+        self._thread = threading.Thread(target=self._loop, name="murmur-live", daemon=True)
         self._thread.start()
 
     def stop(self, timeout: float = 0.0) -> None:

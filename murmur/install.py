@@ -1,10 +1,10 @@
 """Windows integration: desktop shortcut, start at login, and hotkey.
 
-    python -m speakkkk --install [--hotkey "page down+right"]
-    python -m speakkkk --uninstall
+    python -m murmur --install [--hotkey "page down+right"]
+    python -m murmur --uninstall
 
-The desktop shortcut starts speakkkk (tray + hotkey) and opens the settings
-window; if speakkkk is already running it just opens the settings window.
+The desktop shortcut starts murmur (tray + hotkey) and opens the settings
+window; if murmur is already running it just opens the settings window.
 Start-at-login launches the tray app quietly, without a console.
 """
 
@@ -17,14 +17,15 @@ import sys
 from ctypes import wintypes
 from pathlib import Path
 
-from speakkkk import autostart
-from speakkkk.config import ConfigStore
+from murmur import autostart
+from murmur.config import ConfigStore
 
 log = logging.getLogger(__name__)
 
-SHORTCUT_NAME = "speakkkk.lnk"
+SHORTCUT_NAME = "murmur.lnk"
+LEGACY_SHORTCUTS = ("speakkkk.lnk",)
 ASSETS = Path(__file__).resolve().parent / "assets"
-ICON_PATH = ASSETS / "speakkkk.ico"
+ICON_PATH = ASSETS / "murmur.ico"
 
 
 # ── paths ────────────────────────────────────────────────────────────────────
@@ -67,7 +68,7 @@ def shortcut_path() -> Path:
 def ensure_icon() -> Path:
     """Write the multi-size .ico next to the package if it's missing."""
     if not ICON_PATH.exists():
-        from speakkkk.icons import save_app_ico
+        from murmur.icons import save_app_ico
 
         ASSETS.mkdir(parents=True, exist_ok=True)
         save_app_ico(ICON_PATH)
@@ -77,8 +78,8 @@ def ensure_icon() -> Path:
 # ── shortcut ─────────────────────────────────────────────────────────────────
 
 def _launch_target() -> tuple[str, str, str]:
-    """(target exe, arguments, working dir) that open speakkkk without a console."""
-    cmd = autostart.command()                      # '"pythonw.exe" "run.py"' or '"pythonw.exe" -m speakkkk'
+    """(target exe, arguments, working dir) that open murmur without a console."""
+    cmd = autostart.command()                      # '"pythonw.exe" "run.py"' or '"pythonw.exe" -m murmur'
     exe, _, rest = cmd.partition('" ')
     exe = exe.strip('"')
     args = (rest + " --settings").strip() if rest else "--settings"
@@ -100,7 +101,7 @@ def create_shortcut(path: Path | None = None) -> Path:
         "$s.Arguments = " + _ps_quote(args),
         "$s.WorkingDirectory = " + _ps_quote(workdir),
         "$s.IconLocation = " + _ps_quote(f"{icon},0"),
-        "$s.Description = " + _ps_quote("speakkkk: local voice dictation"),
+        "$s.Description = " + _ps_quote("Murmur: local voice dictation"),
         "$s.Save()",
     ])
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
@@ -118,6 +119,17 @@ def remove_shortcut(path: Path | None = None) -> bool:
     return False
 
 
+def _remove_legacy_shortcuts() -> None:
+    folder = shortcut_path().parent
+    for name in LEGACY_SHORTCUTS:
+        old = folder / name
+        if old.exists():
+            try:
+                old.unlink()
+            except OSError:
+                log.warning("could not remove legacy shortcut %s", old)
+
+
 # ── install / uninstall ──────────────────────────────────────────────────────
 
 def install(hotkey: str | None = None) -> list[str]:
@@ -126,16 +138,17 @@ def install(hotkey: str | None = None) -> list[str]:
     store = ConfigStore.load(apply_env=False)
     changes: dict[str, object] = {"start_with_windows": True}
     if hotkey:
-        from speakkkk.hotkeys import validate_hotkey
+        from murmur.hotkeys import validate_hotkey
 
         changes["hotkey"] = validate_hotkey(hotkey)
     store.update(**changes)
     if hotkey:
-        from speakkkk.hotkeys import format_hotkey
+        from murmur.hotkeys import format_hotkey
 
         done.append(f"Hotkey set to {format_hotkey(store.get('hotkey'))}")
     autostart.set_enabled(True)
     done.append(f"Starts at login: {autostart.registered_command()}")
+    _remove_legacy_shortcuts()
     done.append(f"Desktop shortcut: {create_shortcut()}")
     return done
 
@@ -147,4 +160,5 @@ def uninstall() -> list[str]:
     done.append("Removed start at login")
     if remove_shortcut():
         done.append("Removed desktop shortcut")
+    _remove_legacy_shortcuts()
     return done

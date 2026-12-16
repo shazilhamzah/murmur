@@ -1,14 +1,14 @@
-"""Start speakkkk with Windows via the per-user Run key (no admin rights needed).
+"""Start murmur with Windows via the per-user Run key (no admin rights needed).
 
-``HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run``, value ``speakkkk``.
+``HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run``, value ``murmur``.
 
 The command launches without a console window:
 
 * frozen build (PyInstaller etc.): the executable itself.
-* installed package: ``"...\\pythonw.exe" -m speakkkk``.
+* installed package: ``"...\\pythonw.exe" -m murmur``.
 * source checkout that isn't installed: ``"...\\pythonw.exe" "...\\run.py"``,
   because the Run key starts processes in an arbitrary working directory
-  where ``-m speakkkk`` couldn't find the package.
+  where ``-m murmur`` couldn't find the package.
 """
 
 from __future__ import annotations
@@ -24,10 +24,19 @@ except ImportError:  # not Windows: the functions below raise OSError
 
 log = logging.getLogger(__name__)
 
-__all__ = ["is_enabled", "set_enabled", "command", "RUN_KEY", "VALUE_NAME"]
+__all__ = [
+    "is_enabled",
+    "set_enabled",
+    "migrate_legacy",
+    "command",
+    "RUN_KEY",
+    "VALUE_NAME",
+    "LEGACY_VALUE_NAMES",
+]
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-VALUE_NAME = "speakkkk"
+VALUE_NAME = "murmur"
+LEGACY_VALUE_NAMES = ("speakkkk",)
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -50,7 +59,7 @@ def _gui_python() -> str:
 def _is_installed() -> bool:
     try:
         from importlib.metadata import PackageNotFoundError, distribution
-        distribution("speakkkk")
+        distribution("murmur")
         return True
     except PackageNotFoundError:
         return False
@@ -66,7 +75,7 @@ def command() -> str:
     run_py = _PACKAGE_DIR.parent / "run.py"
     if not _is_installed() and run_py.is_file():
         return f"{python} {_quote(str(run_py))}"
-    return f"{python} -m speakkkk"
+    return f"{python} -m murmur"
 
 
 def _require_winreg():
@@ -76,7 +85,7 @@ def _require_winreg():
 
 
 def is_enabled() -> bool:
-    """True if a ``speakkkk`` value exists under the Run key."""
+    """True if a ``murmur`` value exists under the Run key."""
     if winreg is None:
         return False
     try:
@@ -102,6 +111,40 @@ def registered_command() -> str | None:
         return None
 
 
+def migrate_legacy() -> bool:
+    """Replace any legacy Run-key entry with the current one. Never raises."""
+    if winreg is None:
+        return False
+    try:
+        found: list[str] = []
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ) as key:
+                for legacy in LEGACY_VALUE_NAMES:
+                    try:
+                        value, _type = winreg.QueryValueEx(key, legacy)
+                        if value:
+                            found.append(legacy)
+                    except FileNotFoundError:
+                        pass
+        except FileNotFoundError:
+            return False
+        if not found:
+            return False
+        cmd = command()
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            for legacy in found:
+                try:
+                    winreg.DeleteValue(key, legacy)
+                except FileNotFoundError:
+                    pass
+            winreg.SetValueEx(key, VALUE_NAME, 0, winreg.REG_SZ, cmd)
+        log.info("autostart migrated from %s to %s: %s", ", ".join(found), VALUE_NAME, cmd)
+        return True
+    except Exception:
+        log.exception("autostart: could not migrate legacy Run entry")
+        return False
+
+
 def set_enabled(enabled: bool) -> None:
     """Add (or refresh) or remove the Run entry. Raises OSError on failure."""
     reg = _require_winreg()
@@ -110,11 +153,20 @@ def set_enabled(enabled: bool) -> None:
             cmd = command()
             with reg.CreateKeyEx(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE) as key:
                 reg.SetValueEx(key, VALUE_NAME, 0, reg.REG_SZ, cmd)
+                for legacy in LEGACY_VALUE_NAMES:
+                    try:
+                        reg.DeleteValue(key, legacy)
+                    except FileNotFoundError:
+                        pass
             log.info("autostart enabled: %s", cmd)
         else:
             try:
                 with reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0, reg.KEY_SET_VALUE) as key:
-                    reg.DeleteValue(key, VALUE_NAME)
+                    for name in (VALUE_NAME, *LEGACY_VALUE_NAMES):
+                        try:
+                            reg.DeleteValue(key, name)
+                        except FileNotFoundError:
+                            pass
             except FileNotFoundError:
                 pass
             log.info("autostart disabled")

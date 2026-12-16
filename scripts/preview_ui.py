@@ -1,4 +1,4 @@
-"""Preview the speakkkk settings & history window with fake data.
+"""Preview the murmur settings & history window with fake data.
 
     python scripts/preview_ui.py               # serve until Ctrl+C, print the URL
     python scripts/preview_ui.py --open        # also open the real Edge app window
@@ -6,7 +6,7 @@
     python scripts/preview_ui.py --cycle       # cycle the status (recording → transcribing → idle)
     python scripts/preview_ui.py --empty       # start with no history
 
-Uses a temporary SPEAKKKK_HOME so your real config is never touched.
+Uses a temporary MURMUR_HOME so your real config is never touched.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-_tmp = tempfile.mkdtemp(prefix="speakkkk-preview-")
-os.environ["SPEAKKKK_HOME"] = _tmp
+_tmp = tempfile.mkdtemp(prefix="murmur-preview-")
+os.environ["MURMUR_HOME"] = _tmp
 
-from speakkkk.config import ConfigStore, config_path  # noqa: E402
-from speakkkk.ui import SettingsUI  # noqa: E402
+from murmur.config import ConfigStore, config_path  # noqa: E402
+from murmur.ui import SettingsUI  # noqa: E402
 
 SAMPLES = [
     (0.02, "Can you refactor the auth middleware so the token check happens before we hit the database?"),
@@ -47,7 +47,7 @@ SAMPLES = [
 
 
 class FakeHistory:
-    """In-memory stand-in for speakkkk.history.History (same interface)."""
+    """In-memory stand-in for murmur.history.History (same interface)."""
 
     def __init__(self, entries: list[dict] | None = None, max_items: int = 500) -> None:
         self._items: list[dict] = list(entries or [])  # newest first
@@ -126,12 +126,12 @@ def main() -> None:
     args = ap.parse_args()
 
     store = ConfigStore.load(config_path(), apply_env=False)
-    store.update(model="small.en", vocabulary=["speakkkk", "Antigravity", "CUDA", "Priya", "faster-whisper"],
+    store.update(model="small.en", vocabulary=["murmur", "Antigravity", "CUDA", "Priya", "faster-whisper"],
                  replacements={"gee pee tee": "GPT", "dot pie": ".py"}, theme=args.theme)
     history = FakeHistory() if args.empty else seeded_history()
 
     status = {"state": "idle", "model": "small.en", "device": "cuda", "compute_type": "float16",
-              "model_loaded": True, "version": "2.0.0", "message": None}
+              "model_loaded": True, "version": "1.0.0", "message": None}
 
     def get_status() -> dict:
         return dict(status, model=store.cfg.model)
@@ -154,8 +154,8 @@ def main() -> None:
 
     ui = SettingsUI(store, history, get_status, actions)
     url = ui.url(args.page)
-    print(f"speakkkk preview: {url}", flush=True)
-    print(f"(SPEAKKKK_HOME={_tmp})", flush=True)
+    print(f"murmur preview: {url}", flush=True)
+    print(f"(MURMUR_HOME={_tmp})", flush=True)
     if args.open:
         ui.open(args.page)
 

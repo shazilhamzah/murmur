@@ -21,11 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")
 
-from speakkkk import postprocess  # noqa: E402
-from speakkkk.config import Config, ConfigStore  # noqa: E402
-from speakkkk.live import LiveCaptioner  # noqa: E402
-from speakkkk.recorder import AudioRecorder  # noqa: E402
-from speakkkk.transcriber import Transcriber  # noqa: E402
+from murmur import postprocess  # noqa: E402
+from murmur.config import Config, ConfigStore  # noqa: E402
+from murmur.live import LiveCaptioner  # noqa: E402
+from murmur.recorder import AudioRecorder  # noqa: E402
+from murmur.transcriber import Transcriber  # noqa: E402
 
 DIM, BOLD, RESET, CLEAR = "\033[2m", "\033[1m", "\033[0m", "\033[2K\r"
 

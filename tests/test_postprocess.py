@@ -1,7 +1,7 @@
 import pytest
 
-from speakkkk.config import Config
-from speakkkk.postprocess import build_initial_prompt, process
+from murmur.config import Config
+from murmur.postprocess import build_initial_prompt, process
 
 
 def cfg(**kw) -> Config:

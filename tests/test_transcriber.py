@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import speakkkk.transcriber as tr
+import murmur.transcriber as tr
 
 SR = 16000
 
@@ -352,7 +352,7 @@ def test_is_english_only():
 
 
 def test_redaction_blocks_are_removed():
-    from speakkkk.transcriber import clean_annotations
+    from murmur.transcriber import clean_annotations
 
     assert clean_annotations("for an \u2588\u2588\u2588\u2588\u2588\u2588.") == "for an."
     assert clean_annotations("\u2588\u2588") == ""

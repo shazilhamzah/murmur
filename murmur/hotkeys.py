@@ -152,7 +152,7 @@ class _Dispatcher:
     def __call__(self, fn: Callback) -> None:
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
-                self._thread = threading.Thread(target=self._run, name="speakkkk-hotkeys", daemon=True)
+                self._thread = threading.Thread(target=self._run, name="murmur-hotkeys", daemon=True)
                 self._thread.start()
         self._queue.put(fn)
 

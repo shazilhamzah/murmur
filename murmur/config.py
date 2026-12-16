@@ -1,8 +1,8 @@
-"""Persistent configuration for speakkkk.
+"""Persistent configuration for murmur.
 
-Settings live in ``%APPDATA%\\speakkkk\\config.json``. Environment variables
-(``SPEAKKKK_HOTKEY``, ``SPEAKKKK_MODEL``) override the file at load time for
-backwards compatibility, but are never written back.
+Settings live in ``%APPDATA%\\murmur\\config.json``. Environment variables
+(``MURMUR_HOTKEY``, ``MURMUR_MODEL``, or legacy ``SPEAKKKK_*``) override the
+file at load time for backwards compatibility, but are never written back.
 
 Usage::
 
@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -124,13 +125,24 @@ class Config:
 # ── Paths ────────────────────────────────────────────────────────────────────
 
 def config_dir() -> Path:
-    """``%APPDATA%\\speakkkk`` (created on demand). Override with SPEAKKKK_HOME."""
-    override = os.environ.get("SPEAKKKK_HOME")
+    """``%APPDATA%\\murmur`` (created on demand). Override with MURMUR_HOME (or legacy SPEAKKKK_HOME)."""
+    override = os.environ.get("MURMUR_HOME") or os.environ.get("SPEAKKKK_HOME")
     if override:
         base = Path(override)
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    base = roaming / "murmur"
+    legacy = roaming / "speakkkk"
+    if not base.exists() and legacy.is_dir():
+        base.mkdir(parents=True, exist_ok=True)
+        for name in ("config.json", "history.jsonl"):
+            src = legacy / name
+            if src.is_file():
+                shutil.copy2(src, base / name)
+        log.info("migrated settings from %s to %s", legacy, base)
     else:
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "speakkkk"
-    base.mkdir(parents=True, exist_ok=True)
+        base.mkdir(parents=True, exist_ok=True)
     return base
 
 
@@ -143,7 +155,7 @@ def history_path() -> Path:
 
 
 def log_path() -> Path:
-    return config_dir() / "speakkkk.log"
+    return config_dir() / "murmur.log"
 
 
 def cache_dir() -> Path:
@@ -156,7 +168,12 @@ def cache_dir() -> Path:
 
 Subscriber = Callable[[Config, set[str]], None]
 
-_ENV_OVERRIDES = {"SPEAKKKK_HOTKEY": "hotkey", "SPEAKKKK_MODEL": "model"}
+_ENV_OVERRIDES = {
+    "SPEAKKKK_HOTKEY": "hotkey",
+    "SPEAKKKK_MODEL": "model",
+    "MURMUR_HOTKEY": "hotkey",
+    "MURMUR_MODEL": "model",
+}
 
 
 class ConfigStore:

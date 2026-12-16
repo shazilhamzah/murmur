@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from speakkkk import install
+from murmur import install
 
 
 @pytest.fixture
 def fakes(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEAKKKK_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("MURMUR_HOME", str(tmp_path / "home"))
     state = {"autostart": False, "shortcuts": []}
     monkeypatch.setattr(install.autostart, "set_enabled", lambda on: state.update(autostart=on))
     monkeypatch.setattr(install.autostart, "registered_command", lambda: '"pythonw.exe" "run.py"')
@@ -62,14 +62,14 @@ def test_launch_target_opens_settings_without_console(monkeypatch):
     exe, args, _workdir = install._launch_target()
     assert exe == r"C:\Py\pythonw.exe"
     assert args == r'"C:\app\run.py" --settings'
-    monkeypatch.setattr(install.autostart, "command", lambda: r'"C:\Py\pythonw.exe" -m speakkkk')
-    assert install._launch_target()[1] == "-m speakkkk --settings"
+    monkeypatch.setattr(install.autostart, "command", lambda: r'"C:\Py\pythonw.exe" -m murmur')
+    assert install._launch_target()[1] == "-m murmur --settings"
 
 
 def test_app_icon_sizes(tmp_path):
     from PIL import Image
 
-    from speakkkk.icons import APP_ICON_SIZES, save_app_ico
+    from murmur.icons import APP_ICON_SIZES, save_app_ico
 
     path = tmp_path / "a.ico"
     save_app_ico(path)

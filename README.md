@@ -1,4 +1,4 @@
-# speakkkk
+# murmur
 
 Local, private voice dictation for Windows. Press a hotkey, speak, and the text
 lands in whatever has focus: VS Code and its AI chats, terminals, browsers, Slack,
@@ -35,8 +35,8 @@ Or install it as a package:
 
 ```powershell
 pip install .
-speakkkk          # with a console window (shows the log)
-speakkkkw         # without a console
+murmur          # with a console window (shows the log)
+murmurw         # without a console
 ```
 
 The first launch downloads the default model (`tiny.en`, about 75 MB). The pill
@@ -48,13 +48,13 @@ Then click into any text field, press **Ctrl+Alt+Space**, speak, and press it ag
 ### Desktop icon and start at login
 
 ```powershell
-python -m speakkkk --install --hotkey "page down+right"
+python -m murmur --install --hotkey "page down+right"
 ```
 
-This puts a **speakkkk** icon on your desktop (it starts speakkkk and opens the
-settings window, or just opens the window if speakkkk is already running), starts
-speakkkk quietly in the tray when you sign in, and optionally sets the hotkey.
-`python -m speakkkk --uninstall` removes the icon and the login entry.
+This puts a **murmur** icon on your desktop (it starts murmur and opens the
+settings window, or just opens the window if murmur is already running), starts
+murmur quietly in the tray when you sign in, and optionally sets the hotkey.
+`python -m murmur --uninstall` removes the icon and the login entry.
 
 Hotkeys can be any modifier combo (`ctrl+alt+space`) or two plain keys held
 together (`page down+right`: hold PgDn, tap →). The key that completes the combo
@@ -71,7 +71,7 @@ is swallowed, so it never types or moves the cursor in your app.
 | `--debug` | Verbose logging |
 | `--version` | Print the version |
 
-Launching speakkkk again while it is running opens the settings window of the
+Launching murmur again while it is running opens the settings window of the
 running copy.
 
 ## Using it
@@ -149,7 +149,7 @@ and "in a coma" are left as you said them.
 `.en` models are English only. For other languages, use `large-v3-turbo` and set the
 language (or `auto`) in Settings.
 
-**GPU**: with the device set to `auto`, speakkkk uses an NVIDIA GPU when CUDA
+**GPU**: with the device set to `auto`, murmur uses an NVIDIA GPU when CUDA
 (cuBLAS and cuDNN for CUDA 12) is installed, with `float16`. Otherwise it uses the
 CPU with `int8`. If loading on the GPU fails, it falls back to the CPU and logs why.
 
@@ -158,21 +158,21 @@ The current model keeps working until the new one is ready.
 
 ## Files
 
-Everything lives in `%APPDATA%\speakkkk` (Settings has a button that opens it):
+Everything lives in `%APPDATA%\murmur` (Settings has a button that opens it):
 
 | File | Contents |
 |---|---|
-| `config.json` | Your settings. Safe to edit by hand while speakkkk is closed. |
+| `config.json` | Your settings. Safe to edit by hand while murmur is closed. |
 | `history.jsonl` | Dictation history, one JSON object per line |
-| `speakkkk.log` | Log, rotated at 1 MB (three old copies are kept) |
+| `murmur.log` | Log, rotated at 1 MB (three old copies are kept) |
 | `cache\` | Generated sounds and the settings window's browser profile |
 
 Models are downloaded to the standard Hugging Face cache
 (`%USERPROFILE%\.cache\huggingface\hub`, or wherever `HF_HOME` points), so they're
 shared with other faster-whisper tools.
 
-Set `SPEAKKKK_HOME` to use a different folder. `SPEAKKKK_HOTKEY` and
-`SPEAKKKK_MODEL` still override the config at startup for backwards compatibility.
+Set `MURMUR_HOME` to use a different folder. `MURMUR_HOTKEY` and
+`MURMUR_MODEL` still override the config at startup for backwards compatibility.
 
 ## Privacy
 
@@ -186,7 +186,7 @@ Set `SPEAKKKK_HOME` to use a different folder. `SPEAKKKK_HOTKEY` and
 
 **Nothing happens when I press the hotkey.** Another app may own that shortcut. Pick
 a different one in Settings. Apps running as administrator don't receive input from
-non-elevated apps, so run speakkkk as administrator if you need to dictate into them.
+non-elevated apps, so run murmur as administrator if you need to dictate into them.
 
 **"No speech detected".** Check the microphone in the tray's Microphone menu. Watch
 the level meter in the pill while you talk. If it barely moves, raise the input level
@@ -194,22 +194,22 @@ in Windows sound settings.
 
 **The text doesn't appear.** Make sure a text field has focus when you finish
 speaking. Some apps block simulated paste: switch Output to "type" in Settings. If
-typing fails, speakkkk copies the text to the clipboard and tells you.
+typing fails, murmur copies the text to the clipboard and tells you.
 
 **The first transcription is slow.** The model is still loading or warming up. Later
 ones are faster. Larger models on a CPU are slow: try `base.en`, or use a GPU.
 
 **CUDA errors.** Set the device to `cpu` in Settings, or install the CUDA 12 runtime
-libraries. Details are in `speakkkk.log`.
+libraries. Details are in `murmur.log`.
 
 **Something else.** Run `python run.py --debug` and look at the console or
-`%APPDATA%\speakkkk\speakkkk.log`.
+`%APPDATA%\murmur\murmur.log`.
 
 ## Architecture
 
 ```
-run.py, speakkkk/__main__.py   entry: args, DPI awareness, logging, single instance
-speakkkk/
+run.py, murmur/__main__.py   entry: args, DPI awareness, logging, single instance
+murmur/
   app.py              orchestrator: state machine, worker queue, tray, live config
   hotkeys.py          global hotkey (toggle and hold), Esc to cancel, validation
   config.py           settings dataclass and a thread-safe store with change events

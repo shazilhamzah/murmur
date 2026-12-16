@@ -1,9 +1,9 @@
-# speakkkk v2 — architecture contract
+# murmur — architecture contract
 
 This is the agreed contract between modules. Each module is owned by one
 builder; **code against these interfaces exactly**, and don't edit files you
 don't own. Windows-only app, Python 3.10+ (dev box runs 3.14).
-`speakkkk/config.py` is already written: read it, don't change it.
+`murmur/config.py` is already written: read it, don't change it.
 
 ## Product
 
@@ -14,8 +14,8 @@ browsers, anything). Runs in the tray. No cloud.
 ## Modules and interfaces
 
 ```
-run.py / speakkkk/__main__.py  → entry (python run.py | python -m speakkkk | `speakkkk` script)
-speakkkk/
+run.py / murmur/__main__.py  → entry (python run.py | python -m murmur | `murmur` script)
+murmur/
   config.py        ✅ Config dataclass, ConfigStore, paths (config_dir, history_path, log_path, cache_dir), MODELS
   app.py           orchestrator: state machine, hotkeys (toggle + hold), tray, wiring, logging, single instance
   autostart.py     HKCU Run-key start-with-Windows: is_enabled() -> bool, set_enabled(bool) -> None
@@ -27,7 +27,7 @@ speakkkk/
   history.py       History
   overlay.py       Overlay (floating status pill; grows into a live caption card)
   live.py          LiveCaptioner: re-transcribes the recording back to back while you speak
-  install.py       desktop shortcut + start at login (python -m speakkkk --install)
+  install.py       desktop shortcut + start at login (python -m murmur --install)
   icons.py         tray icon images
   theme.py         design tokens as Python constants (shared by overlay + icons)
   ui/              settings & history window (local web UI)
@@ -163,4 +163,4 @@ neon glows, no gradient text, no clutter.
 - Type: `Segoe UI Variable Display` / `Segoe UI Variable Text` → `Segoe UI` → `Inter` → system-ui. Numbers tabular. Mono: `Cascadia Code`, `Consolas`.
 - Radius: 8 controls · 12 cards · 999 pills. Spacing on a 4 px grid.
 - Motion: 120–220 ms, ease-out `cubic-bezier(.2,.8,.2,1)`; respect reduced motion.
-- `speakkkk/theme.py` mirrors these tokens as Python constants for PIL-rendered UI.
+- `murmur/theme.py` mirrors these tokens as Python constants for PIL-rendered UI.

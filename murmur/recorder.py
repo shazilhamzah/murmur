@@ -1,4 +1,4 @@
-"""Microphone capture for speakkkk.
+"""Microphone capture for murmur.
 
 Records mono float32 audio into memory via a ``sounddevice`` callback stream,
 reports a smoothed perceptual input level (~30 Hz) for the overlay meter,
@@ -245,7 +245,7 @@ class AudioRecorder:
             if self._max_samples is not None:
                 timer = threading.Timer(float(ms), self._max_reached, args=(self._session,))
                 timer.daemon = True
-                timer.name = "speakkkk-max-record"
+                timer.name = "murmur-max-record"
                 self._timer = timer
                 timer.start()
             log.debug("recording started (%d Hz, %d ch, device=%r)", rate, channels, self._device)

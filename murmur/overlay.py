@@ -1629,7 +1629,7 @@ class _LayeredWindow:
     def __init__(self) -> None:
         self.on_settings_change = None
         self.hinst = _GetModuleHandleW(None)
-        self.class_name = f"speakkkk.Overlay.{id(self):x}.{next(self._ids)}"
+        self.class_name = f"murmur.Overlay.{id(self):x}.{next(self._ids)}"
         self._wndproc = WNDPROC(self._proc)              # keep a reference for the window's lifetime
         wc = WNDCLASSEXW()
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
@@ -1639,7 +1639,7 @@ class _LayeredWindow:
         if not _RegisterClassExW(ctypes.byref(wc)):
             raise OSError(ctypes.get_last_error(), "RegisterClassExW failed")
         ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE
-        self.hwnd = _CreateWindowExW(ex, self.class_name, "speakkkk", WS_POPUP,
+        self.hwnd = _CreateWindowExW(ex, self.class_name, "murmur", WS_POPUP,
                                      0, 0, 1, 1, None, None, self.hinst, None)
         if not self.hwnd:
             err = ctypes.get_last_error()
@@ -1787,7 +1787,7 @@ class Overlay:
                 self._levels.clear()
                 self.failed = False
                 self._running = True
-                self._thread = threading.Thread(target=self._run, name="speakkkk-overlay", daemon=True)
+                self._thread = threading.Thread(target=self._run, name="murmur-overlay", daemon=True)
                 self._thread.start()
             except Exception:
                 log.exception("overlay: start failed")

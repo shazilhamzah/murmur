@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from speakkkk.history import History
+from murmur.history import History
 
 
 def add(h, text="hello world", **kw):

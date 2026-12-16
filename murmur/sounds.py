@@ -17,7 +17,7 @@ from typing import Literal
 
 import numpy as np
 
-from speakkkk import config
+from murmur import config
 
 try:
     import winsound

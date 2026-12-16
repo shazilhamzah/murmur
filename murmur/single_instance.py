@@ -1,6 +1,6 @@
-"""One speakkkk per user session.
+"""One murmur per user session.
 
-The first instance owns the named mutex ``Local\\speakkkk-singleton`` and waits
+The first instance owns the named mutex ``Local\\murmur-singleton`` and waits
 on a named event. A second launch finds the mutex, sets the event (asking the
 running instance to open its settings window) and exits.
 """
@@ -16,8 +16,8 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-MUTEX_NAME = "Local\\speakkkk-singleton"
-EVENT_NAME = "Local\\speakkkk-show-settings"
+MUTEX_NAME = "Local\\murmur-singleton"
+EVENT_NAME = "Local\\murmur-show-settings"
 
 _ERROR_ALREADY_EXISTS = 183
 _WAIT_OBJECT_0 = 0x00000000
@@ -89,7 +89,7 @@ class SingleInstance:
                     except Exception:
                         log.exception("single-instance signal handler failed")
 
-        self._thread = threading.Thread(target=loop, name="speakkkk-instance", daemon=True)
+        self._thread = threading.Thread(target=loop, name="murmur-instance", daemon=True)
         self._thread.start()
 
     def signal_running(self) -> bool:
@@ -123,12 +123,12 @@ class SingleInstance:
 
 def show_already_running_message() -> None:
     """Fallback when the running instance couldn't be signalled."""
-    text = "speakkkk is already running. Look for its icon in the system tray."
+    text = "murmur is already running. Look for its icon in the system tray."
     try:
         user32 = ctypes.WinDLL("user32")
         user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
         user32.MessageBoxW.restype = ctypes.c_int
-        user32.MessageBoxW(None, text, "speakkkk", _MB_OK_INFO_TOPMOST)
+        user32.MessageBoxW(None, text, "murmur", _MB_OK_INFO_TOPMOST)
     except Exception:
         if sys.stderr is not None:
             print(text, file=sys.stderr)

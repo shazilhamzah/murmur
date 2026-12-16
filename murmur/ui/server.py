@@ -1,4 +1,4 @@
-"""Local web server behind the speakkkk settings & history window.
+"""Local web server behind the murmur settings & history window.
 
 A stdlib ``ThreadingHTTPServer`` bound to ``127.0.0.1`` on an ephemeral port
 serves the static app in ``web/`` plus a small JSON API. The window itself is
@@ -8,7 +8,7 @@ like a native window and never touches the user's browsing profile.
 Security model
 --------------
 * every ``/api/*`` call needs the per-process random token
-  (``X-Speakkkk-Token`` header; the page reads it once from ``?t=`` and then
+  (``X-Murmur-Token`` header; the page reads it once from ``?t=`` and then
   strips it from the address bar);
 * the ``Host`` header must be ``127.0.0.1:PORT`` or ``localhost:PORT``
   (defeats DNS rebinding), and a present ``Origin`` must be ours;
@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from speakkkk.config import (
+from murmur.config import (
     DEVICES,
     INJECT_METHODS,
     MODELS,
@@ -55,7 +55,7 @@ from speakkkk.config import (
 )
 
 try:  # pragma: no cover - trivial
-    from speakkkk import __version__ as _PKG_VERSION
+    from murmur import __version__ as _PKG_VERSION
 except Exception:  # pragma: no cover
     _PKG_VERSION = "0.0.0"
 
@@ -119,7 +119,7 @@ HISTORY_POLL_EVERY = 3      # × STATUS_POLL_S
 HEARTBEAT_S = 5.0
 DEVICE_CACHE_S = 5.0
 WINDOW_SIZE = (980, 700)
-WINDOW_TITLE = "speakkkk"   # must match <title> in web/index.html
+WINDOW_TITLE = "murmur"   # must match <title> in web/index.html
 
 
 def normalize_page(page: str | None) -> str:
@@ -227,7 +227,7 @@ def _validate_hotkey(value: str) -> str:
         raise ValidationError("That shortcut doesn't look right.")
     value = "+".join(parts)
     try:  # the app's own parser gives the best messages ("Esc is reserved…")
-        from speakkkk import hotkeys as _hotkeys
+        from murmur import hotkeys as _hotkeys
         value = _hotkeys.parse_hotkey(value)[0]
     except ValueError as exc:
         raise ValidationError(str(exc)) from None
@@ -291,7 +291,7 @@ class _Server(ThreadingHTTPServer):
 
 class _Handler(BaseHTTPRequestHandler):
     server: _Server
-    server_version = "speakkkk"
+    server_version = "murmur"
     sys_version = ""
     protocol_version = "HTTP/1.1"
 
@@ -343,7 +343,7 @@ class _Handler(BaseHTTPRequestHandler):
         if origin is not None and origin.lower() not in ui._allowed_origins():
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "Forbidden origin."})
             return
-        token = self.headers.get("X-Speakkkk-Token")
+        token = self.headers.get("X-Murmur-Token")
         if not token:
             self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Missing token."})
             return
@@ -614,7 +614,7 @@ class SettingsUI:
         """Show the window on ``page`` ("settings" | "history" | "about" | a sub-page)."""
         page = normalize_page(page)
         self.start()
-        threading.Thread(target=self._open_worker, args=(page,), name="speakkkk-ui-open", daemon=True).start()
+        threading.Thread(target=self._open_worker, args=(page,), name="murmur-ui-open", daemon=True).start()
 
     def close(self) -> None:
         """Close the window (gracefully, then forcibly) and stop the server."""
@@ -659,9 +659,9 @@ class SettingsUI:
                 self._server = server
                 self._port = server.server_address[1]
                 self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.25},
-                                                name="speakkkk-ui-http", daemon=True)
+                                                name="murmur-ui-http", daemon=True)
                 self._thread.start()
-                self._watcher = threading.Thread(target=self._watch, name="speakkkk-ui-watch", daemon=True)
+                self._watcher = threading.Thread(target=self._watch, name="murmur-ui-watch", daemon=True)
                 self._watcher.start()
                 self._unsubscribe = self.store.subscribe(self._on_config)
                 log.info("ui: serving on http://127.0.0.1:%d", self._port)

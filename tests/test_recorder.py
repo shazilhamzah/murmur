@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 import sounddevice as sd
 
-from speakkkk import recorder as rec
-from speakkkk.recorder import AudioRecorder, RecorderError, level_from_rms, resample
+from murmur import recorder as rec
+from murmur.recorder import AudioRecorder, RecorderError, level_from_rms, resample
 
 HOSTAPIS = [
     {"name": "MME"},
@@ -140,7 +140,7 @@ def test_level_callback_exception_does_not_kill_stream(caplog):
 
     r = AudioRecorder(on_level=bad)
     r.start()
-    with caplog.at_level(logging.ERROR, logger="speakkkk.recorder"):
+    with caplog.at_level(logging.ERROR, logger="murmur.recorder"):
         FakeStream.instances[-1].feed_signal(sine(440, 0.5, 16000))
     audio = r.stop()
     assert len(calls) >= 10                       # kept being called
@@ -215,7 +215,7 @@ def test_elapsed_runs_then_freezes():
 def test_status_overflow_is_tolerated(caplog):
     r = AudioRecorder()
     r.start()
-    with caplog.at_level(logging.DEBUG, logger="speakkkk.recorder"):
+    with caplog.at_level(logging.DEBUG, logger="murmur.recorder"):
         FakeStream.instances[-1].feed(np.ones(320), status=sd.CallbackFlags(2))  # input overflow
     assert r.stop().size == 320
     assert any("status" in m.message for m in caplog.records)

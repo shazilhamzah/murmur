@@ -1,4 +1,4 @@
-"""Design tokens for speakkkk's native (PIL-rendered) UI.
+"""Design tokens for murmur's native (PIL-rendered) UI.
 
 Mirrors the "Design language" table in ``docs/ARCHITECTURE.md`` so the overlay
 and tray icons share one source of truth with the web UI.

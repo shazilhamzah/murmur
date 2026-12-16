@@ -31,9 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image, ImageDraw  # noqa: E402
 
-from speakkkk import theme as T  # noqa: E402
-from speakkkk.icons import STATES as ICON_STATES, tray_icon  # noqa: E402
-from speakkkk.overlay import Overlay, OverlayAnimator, PillRenderer, frame_to_image  # noqa: E402
+from murmur import theme as T  # noqa: E402
+from murmur.icons import STATES as ICON_STATES, tray_icon  # noqa: E402
+from murmur.overlay import Overlay, OverlayAnimator, PillRenderer, frame_to_image  # noqa: E402
 
 DT = 1 / 60
 SAMPLE_TEXT = "Refactor the auth middleware to use the new session store and add tests"
@@ -317,7 +317,7 @@ def live(seconds: float, capture_dir: Path | None, theme: str, position: str) ->
         try:
             from PIL import ImageGrab
 
-            from speakkkk.overlay import W, _GetWindowRect, _IsWindowVisible
+            from murmur.overlay import W, _GetWindowRect, _IsWindowVisible
             import ctypes
 
             rc = W.RECT()

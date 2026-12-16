@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from speakkkk import injector as inj
-from speakkkk.injector import (
+from murmur import injector as inj
+from murmur.injector import (
     INPUT, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VK_RETURN, VK_SHIFT, VK_TAB,
     InjectionError, TextInjector, batch_events, text_to_events, utf16_units,
 )
@@ -169,7 +169,7 @@ def no_keys(monkeypatch):
 
 @win_only
 def test_clipboard_roundtrip_preserves_custom_and_image_formats(real_clipboard):
-    custom = inj.register_format("speakkkk.test.custom")
+    custom = inj.register_format("murmur.test.custom")
     payload = bytes(range(256)) * 3
     # A minimal 2x1 24-bit BITMAPINFOHEADER DIB.
     dib = struct.pack("<IiiHHIIiiII", 40, 2, 1, 1, 24, 0, 8, 0, 0, 0, 0) + b"\x00\x00\xff\xff\x00\x00\x00\x00"
@@ -205,7 +205,7 @@ def test_restore_empty_snapshot_empties_clipboard(real_clipboard):
 
 @win_only
 def test_paste_sends_ctrl_v_and_restores(real_clipboard, no_keys):
-    custom = inj.register_format("speakkkk.test.custom")
+    custom = inj.register_format("murmur.test.custom")
     _put([(inj.CF_UNICODETEXT, _text_bytes("user text")), (custom, b"keep me")])
     t = TextInjector()
     t0 = time.perf_counter()

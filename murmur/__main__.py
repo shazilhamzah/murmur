@@ -1,4 +1,4 @@
-"""Entry point: ``python -m speakkkk``, ``python run.py``, or the ``speakkkk`` / ``speakkkkw`` scripts."""
+"""Entry point: ``python -m murmur``, ``python run.py``, or the ``murmur`` / ``murmurw`` scripts."""
 
 from __future__ import annotations
 
@@ -12,16 +12,16 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")
 
-from speakkkk import __version__  # noqa: E402
+from murmur import __version__  # noqa: E402
 
-APP_USER_MODEL_ID = "speakkkk.app"
+APP_USER_MODEL_ID = "murmur.app"
 
-log = logging.getLogger("speakkkk")
+log = logging.getLogger("murmur")
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="speakkkk",
+        prog="murmur",
         description="Local, private voice dictation for Windows. Runs in the system tray.",
     )
     parser.add_argument("--debug", action="store_true", help="verbose logging (also written to the log file)")
@@ -30,7 +30,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="start at login + desktop shortcut (combine with --hotkey to set the hotkey)")
     parser.add_argument("--uninstall", action="store_true", help="remove start at login and the desktop shortcut")
     parser.add_argument("--hotkey", metavar="KEYS", help='set the hotkey, e.g. "page down+right" or "ctrl+alt+space"')
-    parser.add_argument("--version", action="version", version=f"speakkkk {__version__}")
+    parser.add_argument("--version", action="version", version=f"murmur {__version__}")
     return parser.parse_args(argv)
 
 
@@ -42,7 +42,7 @@ def _say(message: str) -> None:
     try:
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(None, message, "speakkkk", 0x40)
+        ctypes.windll.user32.MessageBoxW(None, message, "murmur", 0x40)
     except Exception:
         pass
 
@@ -92,7 +92,7 @@ def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> None:
 
 def _setup_command(args: argparse.Namespace) -> int:
     """--install / --uninstall / --hotkey: change settings, then exit."""
-    from speakkkk import install
+    from murmur import install
 
     try:
         if args.uninstall:
@@ -100,16 +100,16 @@ def _setup_command(args: argparse.Namespace) -> int:
         elif args.install:
             lines = install.install(hotkey=args.hotkey)
         else:
-            from speakkkk.config import ConfigStore
-            from speakkkk.hotkeys import format_hotkey, validate_hotkey
+            from murmur.config import ConfigStore
+            from murmur.hotkeys import format_hotkey, validate_hotkey
 
             store = ConfigStore.load(apply_env=False)
             store.update(hotkey=validate_hotkey(args.hotkey))
             lines = [f"Hotkey set to {format_hotkey(store.get('hotkey'))}"]
     except (ValueError, OSError, RuntimeError) as exc:
-        _say(f"speakkkk: {exc}")
+        _say(f"murmur: {exc}")
         return 1
-    _say("\n".join(lines) + "\n(Restart speakkkk if it's running so it picks up the change.)")
+    _say("\n".join(lines) + "\n(Restart murmur if it's running so it picks up the change.)")
     return 0
 
 
@@ -117,14 +117,14 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
     if sys.platform != "win32":
-        _say("speakkkk only supports Windows.")
+        _say("murmur only supports Windows.")
         return 1
 
     set_dpi_awareness()
     set_app_user_model_id()
 
-    from speakkkk.logging_setup import setup_logging
-    from speakkkk.single_instance import SingleInstance, show_already_running_message
+    from murmur.logging_setup import setup_logging
+    from murmur.single_instance import SingleInstance, show_already_running_message
 
     log_file = setup_logging(debug=args.debug)
 
@@ -139,20 +139,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        from speakkkk.app import SpeakkkkApp
-        from speakkkk.config import ConfigStore
+        from murmur.app import MurmurApp
+        from murmur.config import ConfigStore
 
-        log.info("speakkkk %s · Python %s · log %s", __version__, sys.version.split()[0], log_file)
+        log.info("murmur %s · Python %s · log %s", __version__, sys.version.split()[0], log_file)
         store = ConfigStore.load()
-        app = SpeakkkkApp(store, open_settings_on_start=args.settings)
+        app = MurmurApp(store, open_settings_on_start=args.settings)
         instance.listen(lambda: app.open_settings("settings"))
         app.run()
         return 0
     except KeyboardInterrupt:
         return 0
     except Exception as exc:
-        log.critical("speakkkk failed to start", exc_info=True)
-        _say(f"speakkkk failed to start: {exc}\n\nDetails are in {log_file}.")
+        log.critical("murmur failed to start", exc_info=True)
+        _say(f"murmur failed to start: {exc}\n\nDetails are in {log_file}.")
         return 1
     finally:
         instance.release()

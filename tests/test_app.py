@@ -8,10 +8,10 @@ import time
 import numpy as np
 import pytest
 
-from speakkkk import app as app_mod
-from speakkkk.app import Deps, SpeakkkkApp
-from speakkkk.config import Config, ConfigStore
-from speakkkk.hotkeys import HotkeyManager
+from murmur import app as app_mod
+from murmur.app import Deps, MurmurApp
+from murmur.config import Config, ConfigStore
+from murmur.hotkeys import HotkeyManager
 
 SR = 16000
 
@@ -253,7 +253,7 @@ class Harness:
             clock=self.clock,
         )
         self.store = ConfigStore(cfg or Config())
-        self.app = SpeakkkkApp(self.store, self.deps)
+        self.app = MurmurApp(self.store, self.deps)
 
     # shortcuts
     @property
@@ -281,7 +281,7 @@ class Harness:
 
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEAKKKK_HOME", str(tmp_path))
+    monkeypatch.setenv("MURMUR_HOME", str(tmp_path))
 
 
 @pytest.fixture
@@ -331,12 +331,12 @@ def test_toggle_flow_end_to_end(h):
 
 
 def test_initial_prompt_comes_from_postprocess():
-    harness = Harness(Config(vocabulary=["Kubernetes", "speakkkk"]))
+    harness = Harness(Config(vocabulary=["Kubernetes", "murmur"]))
     harness.app.start()
     harness.app.wait_idle()
     harness.dictate()
     harness.app.wait_idle()
-    assert harness.transcribers[0].prompts == ["Kubernetes, speakkkk"]
+    assert harness.transcribers[0].prompts == ["Kubernetes, murmur"]
     harness.app.quit()
 
 
@@ -715,7 +715,7 @@ def test_tray_menu_builds(h):
     push = next(s for s in mode.submenu.items if s.text == "Push-to-talk")
     push(None)  # pystray calls actions with the icon
     assert h.store.get("mode") == "hold"
-    assert h.app._tooltip() == "speakkkk — Ready · tiny.en (cpu)"
+    assert h.app._tooltip() == "murmur — Ready · tiny.en (cpu)"
 
 
 def test_quit_shuts_everything_down():

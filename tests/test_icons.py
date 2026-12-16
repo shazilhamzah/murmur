@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from speakkkk import icons, theme
-from speakkkk.icons import STATES, tray_icon
+from murmur import icons, theme
+from murmur.icons import STATES, tray_icon
 
 
 @pytest.mark.parametrize("state", STATES)

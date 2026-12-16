@@ -1,9 +1,9 @@
-/* speakkkk — settings & history window. Vanilla JS, no build step. */
+/* murmur — settings & history window. Vanilla JS, no build step. */
 (() => {
   'use strict';
 
   // ── Theme (applied early to avoid a flash) ────────────────────────────────
-  const THEME_KEY = 'speakkkk.theme';
+  const THEME_KEY = 'murmur.theme';
   const darkQuery = matchMedia('(prefers-color-scheme: dark)');
   try {
     const last = localStorage.getItem(THEME_KEY);
@@ -11,7 +11,7 @@
   } catch { /* storage unavailable */ }
 
   // ── Token & API ───────────────────────────────────────────────────────────
-  const TOKEN_KEY = 'speakkkk.t';
+  const TOKEN_KEY = 'murmur.t';
   let token = new URLSearchParams(location.search).get('t');
   if (token) {
     try { sessionStorage.setItem(TOKEN_KEY, token); } catch { /* ignore */ }
@@ -25,13 +25,13 @@
   }
 
   async function api(path, { method = 'GET', body } = {}) {
-    const init = { method, cache: 'no-store', headers: { 'X-Speakkkk-Token': token || '' } };
+    const init = { method, cache: 'no-store', headers: { 'X-Murmur-Token': token || '' } };
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }
     let res;
-    try { res = await fetch(path, init); } catch { throw new ApiError("Can't reach speakkkk.", 0); }
+    try { res = await fetch(path, init); } catch { throw new ApiError("Can't reach murmur.", 0); }
     let data = null;
     try { data = await res.json(); } catch { /* empty body */ }
     if (!res.ok) throw new ApiError((data && data.error) || `Request failed (${res.status}).`, res.status);
@@ -808,7 +808,7 @@
           select({ label: 'CPU threads', get: getter('cpu_threads'), set: setter('cpu_threads'), options: threadOptions })),
       )),
       section('Microphone', card(
-        row('Input device', 'The microphone speakkkk listens to.', [
+        row('Input device', 'The microphone murmur listens to.', [
           canAct('list_input_devices') ? refresh : null,
           select({ label: 'Input device', get: getter('input_device'), set: setter('input_device'), options: deviceOptions }),
         ]),
@@ -1094,7 +1094,7 @@
       h('div', { class: 'card hero' },
         h('div', { class: 'hero-mark', 'aria-hidden': 'true' }, $('.brand-mark').cloneNode(true)),
         h('div', {},
-          h('div', { class: 'wordmark' }, 'speak', h('span', { class: 'k1' }, 'k'), h('span', { class: 'k2' }, 'k'), h('span', { class: 'k3' }, 'k')),
+          h('div', { class: 'wordmark' }, 'mur', h('span', { class: 'echo' }, 'mur')),
           h('div', { class: 'hero-sub' }, h('span', { class: 'badge quiet tabular' }, `v${S.version}`), 'Private voice dictation for Windows.'))),
       section('Engine', card(h('div', { class: 'kv-list' },
         infoRow('Model', () => {
@@ -1173,7 +1173,7 @@
     void el.offsetWidth;
     el.classList.add('enter');
     $('#main').scrollTop = 0;
-    document.title = 'speakkkk';
+    document.title = 'murmur';
   }
 
   function wireNav() {
@@ -1256,7 +1256,7 @@
     let backoff = 800;
     while (!S.closing) {
       try {
-        const res = await fetch('/api/events', { headers: { 'X-Speakkkk-Token': token }, cache: 'no-store' });
+        const res = await fetch('/api/events', { headers: { 'X-Murmur-Token': token }, cache: 'no-store' });
         if (res.status === 401 || res.status === 403) break;
         if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
         const wasOffline = !S.connected;
@@ -1290,19 +1290,19 @@
 
   function renderGate(message) {
     $('#app').replaceChildren(h('div', { class: 'gate' }, h('div', {},
-      h('div', { class: 'wordmark' }, 'speak', h('span', { class: 'k1' }, 'k'), h('span', { class: 'k2' }, 'k'), h('span', { class: 'k3' }, 'k')),
+      h('div', { class: 'wordmark' }, 'mur', h('span', { class: 'echo' }, 'mur')),
       h('p', {}, message))));
   }
 
   async function boot() {
-    if (!token) { renderGate('Open settings from the speakkkk tray icon.'); return; }
+    if (!token) { renderGate('Open settings from the murmur tray icon.'); return; }
     let st;
     try {
       st = await api('/api/state');
     } catch (e) {
       renderGate(e.status === 401 || e.status === 403
         ? 'This window has expired. Open settings again from the tray icon.'
-        : "Can't reach speakkkk. Make sure it’s running.");
+        : "Can't reach murmur. Make sure it’s running.");
       return;
     }
     Object.assign(S, {

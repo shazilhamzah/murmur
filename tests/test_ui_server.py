@@ -1,4 +1,4 @@
-"""Tests for the settings/history web UI server (speakkkk.ui)."""
+"""Tests for the settings/history web UI server (murmur.ui)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from speakkkk.config import Config, ConfigStore
-from speakkkk.ui import SettingsUI
-from speakkkk.ui import server as ui_server
+from murmur.config import Config, ConfigStore
+from murmur.ui import SettingsUI
+from murmur.ui import server as ui_server
 
 
 class FakeHistory:
@@ -53,7 +53,7 @@ class FakeHistory:
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("SPEAKKKK_HOME", str(tmp_path))
+    monkeypatch.setenv("MURMUR_HOME", str(tmp_path))
     store = ConfigStore(Config(), tmp_path / "config.json")
     history = FakeHistory()
     status = {"state": "idle", "model": "tiny.en", "device": "cpu", "compute_type": "int8",
@@ -87,9 +87,9 @@ def request(ui: SettingsUI, method: str, path: str, body=None, *, token: str | N
     conn = http.client.HTTPConnection("127.0.0.1", ui.port, timeout=5)
     hdrs = {"Host": host or f"127.0.0.1:{ui.port}"}
     if token is True:
-        hdrs["X-Speakkkk-Token"] = ui.token
+        hdrs["X-Murmur-Token"] = ui.token
     elif isinstance(token, str):
-        hdrs["X-Speakkkk-Token"] = token
+        hdrs["X-Murmur-Token"] = token
     data = None
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -163,7 +163,7 @@ def test_index_has_csp_and_security_headers(env):
     assert "default-src 'none'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
     assert "unsafe-inline" not in csp
     assert headers["x-content-type-options"] == "nosniff"
-    assert b"<title>speakkkk</title>" in body
+    assert b"<title>murmur</title>" in body
 
 
 def test_static_assets_served(env):
@@ -324,7 +324,7 @@ def test_status_errors_do_not_break_state(env):
 class SSEClient:
     def __init__(self, ui: SettingsUI) -> None:
         self.conn = http.client.HTTPConnection("127.0.0.1", ui.port, timeout=5)
-        self.conn.request("GET", "/api/events", headers={"Host": f"127.0.0.1:{ui.port}", "X-Speakkkk-Token": ui.token})
+        self.conn.request("GET", "/api/events", headers={"Host": f"127.0.0.1:{ui.port}", "X-Murmur-Token": ui.token})
         self.res = self.conn.getresponse()
         assert self.res.status == 200
         assert self.res.getheader("Content-Type").startswith("text/event-stream")

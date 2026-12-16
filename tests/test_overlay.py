@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from speakkkk import overlay as ov
-from speakkkk.overlay import Overlay, OverlayAnimator, PillRenderer, premultiply, unpremultiply, frame_to_image
+from murmur import overlay as ov
+from murmur.overlay import Overlay, OverlayAnimator, PillRenderer, premultiply, unpremultiply, frame_to_image
 
 DT = 1 / 60
 

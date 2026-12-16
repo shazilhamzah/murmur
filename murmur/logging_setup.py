@@ -8,7 +8,7 @@ import threading
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from speakkkk.config import log_path
+from murmur.config import log_path
 
 FORMAT = "%(asctime)s.%(msecs)03d  %(levelname)-7s  %(name)s  %(message)s"
 DATEFMT = "%Y-%m-%d %H:%M:%S"
@@ -33,7 +33,7 @@ def setup_logging(debug: bool = False, path: Path | None = None) -> Path | None:
     except OSError as exc:
         file_path = None
         if sys.stderr is not None:
-            print(f"speakkkk: could not open log file ({exc})", file=sys.stderr)
+            print(f"murmur: could not open log file ({exc})", file=sys.stderr)
 
     # pythonw / the gui script has no console: sys.stderr is None there.
     if sys.stderr is not None:
@@ -52,12 +52,12 @@ def setup_logging(debug: bool = False, path: Path | None = None) -> Path | None:
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc, tb)
             return
-        logging.getLogger("speakkkk").critical("uncaught exception", exc_info=(exc_type, exc, tb))
+        logging.getLogger("murmur").critical("uncaught exception", exc_info=(exc_type, exc, tb))
 
     def thread_excepthook(args: threading.ExceptHookArgs) -> None:
         if args.exc_type is SystemExit:
             return
-        logging.getLogger("speakkkk").critical(
+        logging.getLogger("murmur").critical(
             "uncaught exception in thread %s", getattr(args.thread, "name", "?"),
             exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
         )

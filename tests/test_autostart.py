@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from speakkkk import autostart
+from murmur import autostart
 
 
 class FakeKey:
@@ -64,15 +64,15 @@ def run_values(fake):
 
 
 def test_enable_disable_roundtrip(reg, monkeypatch):
-    monkeypatch.setattr(autostart, "command", lambda: '"C:\\py\\pythonw.exe" -m speakkkk')
+    monkeypatch.setattr(autostart, "command", lambda: '"C:\\py\\pythonw.exe" -m murmur')
     assert autostart.is_enabled() is False
     autostart.set_enabled(True)
     assert autostart.is_enabled() is True
-    assert run_values(reg)["speakkkk"] == '"C:\\py\\pythonw.exe" -m speakkkk'
-    assert autostart.registered_command() == '"C:\\py\\pythonw.exe" -m speakkkk'
+    assert run_values(reg)["murmur"] == '"C:\\py\\pythonw.exe" -m murmur'
+    assert autostart.registered_command() == '"C:\\py\\pythonw.exe" -m murmur'
     autostart.set_enabled(False)
     assert autostart.is_enabled() is False
-    assert "speakkkk" not in run_values(reg)
+    assert "murmur" not in run_values(reg)
     autostart.set_enabled(False)  # disabling twice is fine
 
 
@@ -87,10 +87,10 @@ def test_disable_when_run_key_missing(reg):
 
 
 def test_enable_refreshes_stale_command(reg, monkeypatch):
-    reg.keys[("HKCU", autostart.RUN_KEY)] = {"speakkkk": '"C:\\old\\python.exe" -m speakkkk', "Other": "x"}
+    reg.keys[("HKCU", autostart.RUN_KEY)] = {"murmur": '"C:\\old\\python.exe" -m murmur', "Other": "x"}
     monkeypatch.setattr(autostart, "command", lambda: "NEW")
     autostart.set_enabled(True)
-    assert run_values(reg) == {"speakkkk": "NEW", "Other": "x"}
+    assert run_values(reg) == {"murmur": "NEW", "Other": "x"}
 
 
 def test_write_error_propagates(reg, monkeypatch):
@@ -110,8 +110,8 @@ def test_without_winreg(monkeypatch):
 
 def test_command_frozen(monkeypatch):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", r"C:\Program Files\speakkkk\speakkkk.exe")
-    assert autostart.command() == r'"C:\Program Files\speakkkk\speakkkk.exe"'
+    monkeypatch.setattr(sys, "executable", r"C:\Program Files\murmur\murmur.exe")
+    assert autostart.command() == r'"C:\Program Files\murmur\murmur.exe"'
 
 
 def test_command_prefers_pythonw_and_module(tmp_path, monkeypatch):
@@ -122,7 +122,7 @@ def test_command_prefers_pythonw_and_module(tmp_path, monkeypatch):
     (pydir / "pythonw.exe").write_bytes(b"")
     monkeypatch.setattr(sys, "executable", str(pydir / "python.exe"))
     monkeypatch.setattr(autostart, "_is_installed", lambda: True)
-    assert autostart.command() == f'"{pydir / "pythonw.exe"}" -m speakkkk'
+    assert autostart.command() == f'"{pydir / "pythonw.exe"}" -m murmur'
 
 
 def test_command_falls_back_to_python_without_pythonw(tmp_path, monkeypatch):
@@ -130,7 +130,7 @@ def test_command_falls_back_to_python_without_pythonw(tmp_path, monkeypatch):
     (tmp_path / "python.exe").write_bytes(b"")
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
     monkeypatch.setattr(autostart, "_is_installed", lambda: True)
-    assert autostart.command() == f'"{tmp_path / "python.exe"}" -m speakkkk'
+    assert autostart.command() == f'"{tmp_path / "python.exe"}" -m murmur'
 
 
 def test_command_source_checkout_uses_run_py(tmp_path, monkeypatch):
@@ -139,7 +139,7 @@ def test_command_source_checkout_uses_run_py(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
     monkeypatch.setattr(autostart, "_is_installed", lambda: False)
     checkout = tmp_path / "src dir"
-    (checkout / "speakkkk").mkdir(parents=True)
+    (checkout / "murmur").mkdir(parents=True)
     (checkout / "run.py").write_text("", encoding="utf-8")
-    monkeypatch.setattr(autostart, "_PACKAGE_DIR", checkout / "speakkkk")
+    monkeypatch.setattr(autostart, "_PACKAGE_DIR", checkout / "murmur")
     assert autostart.command() == f'"{tmp_path / "pythonw.exe"}" "{checkout / "run.py"}"'

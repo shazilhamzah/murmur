@@ -8,8 +8,8 @@ import time
 import numpy as np
 import pytest
 
-from speakkkk import live as live_mod
-from speakkkk.live import LiveCaptioner
+from murmur import live as live_mod
+from murmur.live import LiveCaptioner
 
 SR = 16000
 
@@ -134,7 +134,7 @@ def test_callback_exception_is_contained():
 
 
 def test_recorder_snapshot_tail_and_offset():
-    from speakkkk.recorder import AudioRecorder
+    from murmur.recorder import AudioRecorder
 
     rec = AudioRecorder.__new__(AudioRecorder)
     rec.sample_rate = SR
@@ -150,7 +150,7 @@ def test_recorder_snapshot_tail_and_offset():
 
 
 def test_recorder_snapshot_resamples():
-    from speakkkk.recorder import AudioRecorder
+    from murmur.recorder import AudioRecorder
 
     rec = AudioRecorder.__new__(AudioRecorder)
     rec.sample_rate = SR
@@ -162,7 +162,7 @@ def test_recorder_snapshot_resamples():
 
 
 def test_recorder_snapshot_empty():
-    from speakkkk.recorder import AudioRecorder
+    from murmur.recorder import AudioRecorder
 
     rec = AudioRecorder.__new__(AudioRecorder)
     rec.sample_rate = SR
@@ -191,7 +191,7 @@ class _FakeModel:
 
 
 def _live_transcriber(segs):
-    from speakkkk.transcriber import Transcriber
+    from murmur.transcriber import Transcriber
 
     t = Transcriber.__new__(Transcriber)
     t._lock = threading.RLock()

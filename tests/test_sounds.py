@@ -7,12 +7,12 @@ import wave
 import numpy as np
 import pytest
 
-from speakkkk import sounds
+from murmur import sounds
 
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPEAKKKK_HOME", str(tmp_path))
+    monkeypatch.setenv("MURMUR_HOME", str(tmp_path))
     monkeypatch.setattr(sounds, "_ready_dir", None)
     sounds.set_enabled(True)
     yield tmp_path

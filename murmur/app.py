@@ -1,4 +1,4 @@
-"""speakkkk orchestrator: state machine, hotkeys, tray, live config, pipeline.
+"""murmur orchestrator: state machine, hotkeys, tray, live config, pipeline.
 
 State
 -----
@@ -44,9 +44,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from speakkkk import __version__
-from speakkkk.config import MODELS, Config, ConfigStore, config_dir, history_path
-from speakkkk.hotkeys import format_hotkey
+from murmur import __version__
+from murmur.config import MODELS, Config, ConfigStore, config_dir, history_path
+from murmur.hotkeys import format_hotkey
 
 log = logging.getLogger(__name__)
 
@@ -120,35 +120,35 @@ class Deps:
 
 def default_deps() -> Deps:
     """Wire the real modules. Optional UI pieces degrade to no-ops if broken."""
-    from speakkkk import postprocess
-    from speakkkk.hotkeys import HotkeyManager
-    from speakkkk.injector import TextInjector
-    from speakkkk.history import History
-    from speakkkk.recorder import AudioRecorder
-    from speakkkk.transcriber import Transcriber
+    from murmur import postprocess
+    from murmur.hotkeys import HotkeyManager
+    from murmur.injector import TextInjector
+    from murmur.history import History
+    from murmur.recorder import AudioRecorder
+    from murmur.transcriber import Transcriber
 
     try:
-        from speakkkk.overlay import Overlay as overlay_factory
+        from murmur.overlay import Overlay as overlay_factory
     except Exception:
         log.exception("overlay unavailable; continuing without it")
         overlay_factory = lambda **_kw: _NullOverlay()  # noqa: E731
     try:
-        from speakkkk import sounds
+        from murmur import sounds
     except Exception:
         log.exception("sounds unavailable; continuing silently")
         sounds = _NullSounds()
     try:
-        from speakkkk import autostart
+        from murmur import autostart
     except Exception:
         log.exception("autostart unavailable")
         autostart = _NullAutostart()
     try:
-        from speakkkk.icons import tray_icon
+        from murmur.icons import tray_icon
     except Exception:
         log.exception("icons unavailable; using a plain tray icon")
         tray_icon = _fallback_tray_icon
     try:
-        from speakkkk.ui import SettingsUI as settings_factory
+        from murmur.ui import SettingsUI as settings_factory
     except Exception:
         log.exception("settings window unavailable")
         settings_factory = None
@@ -277,7 +277,7 @@ def _truncate(text: str, limit: int) -> str:
 # ── App ──────────────────────────────────────────────────────────────────────
 
 
-class SpeakkkkApp:
+class MurmurApp:
     def __init__(self, store: ConfigStore, deps: Deps | None = None, *, open_settings_on_start: bool = False) -> None:
         self.store = store
         self.deps = deps or default_deps()
@@ -329,12 +329,15 @@ class SpeakkkkApp:
 
     def start(self) -> None:
         """Start everything except the tray loop (tests call this directly)."""
+        migrate = getattr(self.deps.autostart, "migrate_legacy", None)
+        if callable(migrate):
+            self._safe("autostart.migrate_legacy", migrate)
         self._sync_autostart(self.store.cfg)  # before subscribing: no redundant registry write
         cfg = self.store.cfg
         self._unsubscribe = self.store.subscribe(self._on_config_changed)
         self._safe("sounds.set_enabled", self.deps.sounds.set_enabled, cfg.sounds)
         self._safe("overlay.start", self.overlay.start)
-        self._worker = threading.Thread(target=self._worker_loop, name="speakkkk-worker", daemon=True)
+        self._worker = threading.Thread(target=self._worker_loop, name="murmur-worker", daemon=True)
         self._worker.start()
         try:
             self.hotkeys.start()
@@ -342,7 +345,7 @@ class SpeakkkkApp:
             log.exception("hotkey registration failed")
             self._fail(f"Couldn't register the hotkey {cfg.hotkey}: {exc}")
         self.request_model_reload(initial=True)
-        log.info("speakkkk %s started · hotkey %s (%s mode)", __version__, cfg.hotkey, cfg.mode)
+        log.info("murmur %s started · hotkey %s (%s mode)", __version__, cfg.hotkey, cfg.mode)
         if self._open_settings_on_start:
             self.open_settings("settings")
 
@@ -351,7 +354,7 @@ class SpeakkkkApp:
         import pystray
 
         self.start()
-        self.icon = pystray.Icon("speakkkk", self._tray_image(), self._tooltip(), menu=self._build_menu())
+        self.icon = pystray.Icon("murmur", self._tray_image(), self._tooltip(), menu=self._build_menu())
         self.icon.run(setup=self._tray_setup)
 
     def _tray_setup(self, icon: Any) -> None:
@@ -552,8 +555,8 @@ class SpeakkkkApp:
             getattr(self.overlay, "set_caption", None)
         ):
             return
-        from speakkkk.config import Config
-        from speakkkk.live import LiveCaptioner
+        from murmur.config import Config
+        from murmur.live import LiveCaptioner
 
         pp = self.deps.postprocess
         live_cfg = Config.from_dict({**cfg.to_dict(), "trailing_space": False})
@@ -594,7 +597,7 @@ class SpeakkkkApp:
 
     def _on_max_reached(self) -> None:
         log.info("max recording length reached; stopping")
-        threading.Thread(target=self.stop_dictation, name="speakkkk-autostop", daemon=True).start()
+        threading.Thread(target=self.stop_dictation, name="murmur-autostop", daemon=True).start()
 
     # ── worker ───────────────────────────────────────────────────────────
 
@@ -842,7 +845,7 @@ class SpeakkkkApp:
                     log.error("paste failed: %s", exc)
                     self.copy_text(text)
 
-            threading.Thread(target=_do, name="speakkkk-paste", daemon=True).start()
+            threading.Thread(target=_do, name="murmur-paste", daemon=True).start()
             return "pasted"
         return "copied" if self.copy_text(text) else "failed"
 
@@ -890,7 +893,7 @@ class SpeakkkkApp:
         if self.store.get("overlay"):
             self._ov("show_error", message)
         elif self.icon is not None:
-            self._safe("icon.notify", self.icon.notify, _truncate(message, 250), "speakkkk")
+            self._safe("icon.notify", self.icon.notify, _truncate(message, 250), "Murmur")
         self._sound("error")
         self._refresh_tray()
         timer = threading.Timer(ERROR_FLASH_SECONDS + 0.1, self._refresh_tray)
@@ -960,7 +963,7 @@ class SpeakkkkApp:
     def _tooltip(self) -> str:
         status = self.get_status()
         label = STATE_LABELS.get(status["state"], status["state"])
-        return _truncate(f"speakkkk — {label} · {status['model']} ({status['device']})", 127)
+        return _truncate(f"murmur — {label} · {status['model']} ({status['device']})", 127)
 
     def _status_line(self) -> str:
         state = self.state
@@ -1032,7 +1035,7 @@ class SpeakkkkApp:
             return "Stop dictation" if self._recording else "Start dictation"
 
         def toggle_action(icon: Any = None, item: Any = None) -> None:
-            threading.Thread(target=self.toggle, name="speakkkk-tray-toggle", daemon=True).start()
+            threading.Thread(target=self.toggle, name="murmur-tray-toggle", daemon=True).start()
 
         def toggle_autostart(icon: Any = None, item: Any = None) -> None:
             self.store.update(start_with_windows=not self.store.get("start_with_windows"))

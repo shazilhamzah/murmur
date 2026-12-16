@@ -809,7 +809,7 @@ class TextInjector:
     def _schedule_restore(self, snapshot: ClipboardSnapshot, seq: int, delay: float) -> None:
         pending = _PendingRestore(snapshot, seq, delay)
         pending.thread = threading.Thread(target=self._restore_worker, args=(pending,),
-                                          name="speakkkk-clipboard-restore", daemon=True)
+                                          name="murmur-clipboard-restore", daemon=True)
         self._pending = pending
         pending.thread.start()
 

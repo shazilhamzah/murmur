@@ -1,4 +1,4 @@
-/* speakkkk — settings & history window
+/* murmur — settings & history window
    Tokens mirror docs/ARCHITECTURE.md "Design language". 4px grid. */
 
 :root {
@@ -143,9 +143,7 @@ h1, h2, h3, p { margin: 0; }
   letter-spacing: -0.02em;
   color: var(--text);
 }
-.wordmark .k1 { opacity: .72; }
-.wordmark .k2 { opacity: .48; }
-.wordmark .k3 { opacity: .26; }
+.wordmark .echo { opacity: .45; }
 
 .nav { display: flex; flex-direction: column; gap: 16px; }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }

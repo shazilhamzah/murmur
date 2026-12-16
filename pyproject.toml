@@ -3,8 +3,8 @@ requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "speakkkk"
-version = "2.0.0"
+name = "murmur"
+version = "1.0.0"
 description = "Local, private voice dictation for Windows. Press a hotkey, speak, and the text lands in the focused app."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -31,16 +31,16 @@ dependencies = [
 dev = ["pytest>=8.0"]
 
 [project.scripts]
-speakkkk = "speakkkk.__main__:main"
+murmur = "murmur.__main__:main"
 
 [project.gui-scripts]
-speakkkkw = "speakkkk.__main__:main"
+murmurw = "murmur.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["speakkkk*"]
+include = ["murmur*"]
 
 [tool.setuptools.package-data]
-speakkkk = ["ui/web/**/*", "assets/*"]
+murmur = ["ui/web/**/*", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from speakkkk.hotkeys import HotkeyManager, format_hotkey, parse_hotkey, validate_hotkey
+from murmur.hotkeys import HotkeyManager, format_hotkey, parse_hotkey, validate_hotkey
 
 CTRL, ALT, SHIFT, SPACE, F9, A, WIN, ESC, RCTRL = 29, 56, 42, 57, 67, 30, 91, 1, 157
 PGDN, RIGHT = 81, 77
@@ -314,7 +314,7 @@ def test_default_dispatcher_runs_off_thread():
     mgr = HotkeyManager("f9", "toggle", on_start, lambda: None, lambda: None, backend=kb)
     mgr.handle_event("down", F9)
     assert done.wait(2)
-    assert seen == ["speakkkk-hotkeys"]
+    assert seen == ["murmur-hotkeys"]
     mgr.stop()
 
 
