@@ -1,242 +1,197 @@
 # murmur
 
-Local, private voice dictation for Windows. Press a hotkey, speak, and the text
-lands in whatever has focus: VS Code and its AI chats, terminals, browsers, Slack,
-anything. Speech recognition runs on your machine with
-[faster-whisper](https://github.com/SYSTRAN/faster-whisper). Nothing leaves it.
+Local, private voice dictation for Windows. Speak, and the text appears in whatever app you're using.
+
+[![CI](https://github.com/shazilhamzah/murmur/actions/workflows/ci.yml/badge.svg)](https://github.com/shazilhamzah/murmur/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/shazilhamzah/murmur)](https://github.com/shazilhamzah/murmur/releases)
+[![License](https://img.shields.io/github/license/shazilhamzah/murmur)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)](#install)
+
+<p align="center">
+  <img src="docs/images/overlay-captions.png" alt="Murmur floating overlay showing live captions while dictating" width="640">
+</p>
+
+<table>
+  <tr>
+    <td><img src="docs/images/settings-general.png" alt="Murmur General settings"></td>
+    <td><img src="docs/images/settings-history.png" alt="Murmur Dictation history"></td>
+  </tr>
+</table>
 
 ## Features
 
-- **Global hotkey**: toggle (press to start, press to stop) or push-to-talk (hold to talk).
-- **Esc cancels** a dictation in progress. Esc is only intercepted while you are recording.
-- **Floating status pill**: shows a live level meter while you speak, then a short
-  confirmation. It never takes focus.
-- **Text cleanup**: removes filler words, understands spoken punctuation and
-  "new line", applies your custom replacements, and capitalizes sentences.
-- **Custom vocabulary**: names and jargon you add are used to bias recognition.
-- **Clipboard-safe paste**: your clipboard is restored afterwards and the transcript
-  stays out of Win+V history. A "type" mode that sends keystrokes is available too.
-- **History**: every dictation is saved locally. Search it, copy from it, or
-  re-paste it from the tray.
-- **Settings window**: change everything live, with no restart.
-- **GPU support**: uses CUDA automatically when available and falls back to CPU.
-- **Start with Windows**, a single instance, and log files for troubleshooting.
+- **Runs completely locally**: powered by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on CPU or NVIDIA CUDA GPU; audio never leaves your PC.
+- **Global hotkey**: toggle (press to start, press to stop) or push-to-talk (hold to talk), with `Esc` to cancel mid-utterance.
+- **Floating overlay with live captions**: a compact level pill that expands into a live caption card as you speak without ever stealing focus.
+- **Voice commands & text cleanup**: removes filler words (`um`, `uh`, `er`), handles spoken punctuation and `"new line"` / `"scratch that"`, applies custom replacements, and capitalizes sentences.
+- **Custom vocabulary**: bias Whisper toward names, acronyms, and project jargon.
+- **Clipboard-safe injection**: restores your clipboard after pasting and keeps transcripts out of Windows clipboard history (`Win+V`), with keystroke typing mode as a fallback.
+- **Searchable local history**: copy, re-paste into the last focused window, or delete entries anytime.
+- **Live settings window**: adjust models, hotkeys, vocabulary, appearance (dark, light, or system), and startup without restarting.
 
-## Quick start
+## Install
 
-Requires Windows 10/11 and Python 3.10 or newer.
+Requires Windows 10 or Windows 11 (64-bit).
+
+### Installer (recommended)
+
+Download `Murmur-<version>-setup-win64.exe` from the [Releases](https://github.com/shazilhamzah/murmur/releases) page and run it. It installs per-user (no administrator rights required) with optional desktop shortcut and start-at-login tasks.
+
+> **SmartScreen note:** The installer is not code-signed yet, so Windows SmartScreen may show a warning. Click **More info → Run anyway** to proceed.
+
+### Portable
+
+Download `Murmur-<version>-portable-win64.zip` from [Releases](https://github.com/shazilhamzah/murmur/releases), extract it anywhere, and run `Murmur.exe`.
+
+### From source
+
+Requires Python 3.10 or newer:
 
 ```powershell
 pip install -r requirements.txt
 python run.py
 ```
 
-Or install it as a package:
+Or install it as a package (`murmur` with a console window, `murmurw` without):
 
 ```powershell
 pip install .
-murmur          # with a console window (shows the log)
-murmurw         # without a console
+python -m murmur --install
 ```
 
-The first launch downloads the default model (`tiny.en`, about 75 MB). The pill
-shows "Loading model…" while that happens. You can start talking straight away:
-the recording is transcribed as soon as the model is ready.
+The `--install` flag creates a **murmur** desktop shortcut and registers start at login (combine with `--hotkey "page down+right"` to set a custom hotkey at the same time). Use `python -m murmur --uninstall` to remove both.
 
-Then click into any text field, press **Ctrl+Alt+Space**, speak, and press it again.
+On first launch, Murmur downloads the default speech model (`tiny.en`, ~75 MB) once. The overlay shows `Loading model…` while that finishes; you can start speaking immediately and the recording will be transcribed as soon as the model is ready.
 
-### Desktop icon and start at login
+## How to use
 
-```powershell
-python -m murmur --install --hotkey "page down+right"
-```
+1. Click into any text field (editor, terminal, browser, chat app).
+2. Press the global hotkey (default **`Ctrl+Alt+Space`**) and start speaking.
+3. Press it again to stop (or release it in **Hold** mode). Press **`Esc`** at any time while recording to cancel.
 
-This puts a **murmur** icon on your desktop (it starts murmur and opens the
-settings window, or just opens the window if murmur is already running), starts
-murmur quietly in the tray when you sign in, and optionally sets the hotkey.
-`python -m murmur --uninstall` removes the icon and the login entry.
+You can press the hotkey again while the previous utterance is still transcribing—recordings queue and land in order.
 
-Hotkeys can be any modifier combo (`ctrl+alt+space`) or two plain keys held
-together (`page down+right`: hold PgDn, tap →). The key that completes the combo
-is swallowed, so it never types or moves the cursor in your app.
-
-### Command line
-
-| Flag | What it does |
+| Recording pill | Confirmation pill |
 |---|---|
-| `--settings` | Open the settings window on start |
-| `--install` | Desktop icon + start at login (add `--hotkey KEYS` to set the hotkey) |
-| `--uninstall` | Remove the desktop icon and start at login |
-| `--hotkey KEYS` | Set the hotkey, e.g. `"page down+right"` |
-| `--debug` | Verbose logging |
-| `--version` | Print the version |
+| <img src="docs/images/overlay-recording.png" alt="Murmur recording pill" width="320"> | <img src="docs/images/overlay-done.png" alt="Murmur done confirmation pill" width="320"> |
 
-Launching murmur again while it is running opens the settings window of the
-running copy.
+While you talk, **Live captions** (enabled by default in **General**) expands the pill to preview your transcript in real time.
 
-## Using it
+### Tray menu & settings window
 
-| Action | Toggle mode | Push-to-talk mode |
-|---|---|---|
-| Start | Press the hotkey | Hold the hotkey |
-| Finish | Press the hotkey again | Release any key of the hotkey |
-| Cancel | Esc | Esc |
+Left-click the system tray icon to toggle dictation. Right-click it for quick status, **Recent** dictations (click to re-paste), **Copy last transcript**, **Mode**, **Model**, **Microphone**, **Settings…**, **History…**, **Start with Windows**, and **Quit**. Launching Murmur while it is already running opens the Settings window of the active instance.
 
-You can press the hotkey again while the previous utterance is still being
-transcribed. The new recording starts right away, and results are typed in order.
-
-### Tray menu
-
-Left-click the tray icon to start or stop dictation. Right-click it for:
-
-- the current status
-- **Recent**: your last five dictations. Click one to paste it again (or copy it if
-  pasting isn't possible).
-- **Copy last transcript**
-- **Mode** (Toggle or Push-to-talk), **Model**, and **Microphone**
-- **Settings…** and **History…**
-- **Start with Windows**
-- **Quit**
-
-### Settings window
-
-Open it with **Settings…** in the tray menu. Every change applies immediately:
-
-- **Input**: hotkey, mode, microphone, and maximum recording length
-- **Engine**: model, device (auto, CPU or CUDA), compute type, language, and CPU threads
-- **Text**: vocabulary, replacements, filler removal, voice commands, auto-capitalization,
-  and the trailing space
-- **Output**: paste or type, and whether to restore the clipboard
-- **Feedback**: sounds, the overlay, its position, and the theme (dark, light or system)
-- **System**: history size and start with Windows
-
-Hotkeys are written like `ctrl+alt+space`, `ctrl+shift+d`, `windows+alt+h` or `f9`.
-A single letter or a lone modifier is rejected because it would get in the way of
-normal typing. Esc is reserved for cancelling.
+<p align="center">
+  <img src="docs/images/settings-dictation.png" alt="Murmur Dictation settings showing model cards and engine options" width="680">
+</p>
 
 ## Voice commands
 
-These are on by default. Turn them off with "Voice commands" in Settings.
+Enabled by default (toggle under **Text → Voice commands** in Settings). Commands are conservative so ordinary phrases like *"a new line of shoes"*, *"the trial period"*, or *"in a coma"* are left untouched.
 
-| Say | Get |
+| Say | Result |
 |---|---|
-| "new line" / "newline" | line break |
-| "new paragraph" | blank line |
-| "period" / "full stop" | `.` |
-| "comma" | `,` |
-| "question mark" | `?` |
-| "exclamation mark" / "exclamation point" | `!` |
-| "colon" / "semicolon" | `:` / `;` |
-| "open paren" / "close paren" | `(` / `)` |
-| "open quote" / "close quote" | quotation marks |
-| "em dash" | ` — ` |
-| "scratch that" | deletes the current sentence |
-
-Commands are deliberately conservative. "A new line of shoes", "the trial period"
-and "in a coma" are left as you said them.
+| `new line` / `newline` | Line break |
+| `new paragraph` | Blank line |
+| `period` / `full stop` | `.` |
+| `comma` | `,` |
+| `question mark` | `?` |
+| `exclamation mark` / `exclamation point` | `!` |
+| `colon` / `semicolon` | `:` / `;` |
+| `open paren` / `close paren` | `(` / `)` |
+| `open quote` / `close quote` | `"` / `"` |
+| `em dash` | ` — ` |
+| `scratch that` | Deletes back to the previous sentence boundary |
 
 ## Models
 
-| Model | Download | Best for |
+| Model | Download | Notes |
 |---|---|---|
-| `tiny.en` (default) | 75 MB | Fastest; fine on any CPU |
+| `tiny.en` (default) | 75 MB | Fastest; runs smoothly on any CPU |
 | `base.en` | 145 MB | Fast, noticeably more accurate |
 | `small.en` | 485 MB | Great accuracy; fast CPU or any GPU |
 | `medium.en` | 1.5 GB | Best English accuracy; GPU recommended |
-| `distil-large-v3` | 1.5 GB | Close to large quality, fast on a GPU |
-| `large-v3-turbo` | 1.6 GB | Multilingual, best on a GPU |
+| `distil-large-v3` | 1.5 GB | Near-large quality, fast on GPU |
+| `large-v3-turbo` | 1.6 GB | Multilingual, best on GPU |
 
-`.en` models are English only. For other languages, use `large-v3-turbo` and set the
-language (or `auto`) in Settings.
+`.en` models are English-only. For other languages, pick `large-v3-turbo` and choose your language (or `Detect automatically`) under **Dictation → Language**.
 
-**GPU**: with the device set to `auto`, murmur uses an NVIDIA GPU when CUDA
-(cuBLAS and cuDNN for CUDA 12) is installed, with `float16`. Otherwise it uses the
-CPU with `int8`. If loading on the GPU fails, it falls back to the CPU and logs why.
+**GPU acceleration:** With **Processor** set to `Auto`, Murmur uses an NVIDIA GPU with `float16` when CUDA 12 (`cuBLAS` and `cuDNN`) is available, and falls back to CPU (`int8`) automatically if not. Switching models loads the new one in the background while the current model stays usable.
 
-Switching models from the tray or Settings loads the new one in the background.
-The current model keeps working until the new one is ready.
+## Settings & files
 
-## Files
+All user data lives in `%APPDATA%\murmur\` (Settings → **About → Open folder**):
 
-Everything lives in `%APPDATA%\murmur` (Settings has a button that opens it):
-
-| File | Contents |
+| Path | Contents |
 |---|---|
-| `config.json` | Your settings. Safe to edit by hand while murmur is closed. |
-| `history.jsonl` | Dictation history, one JSON object per line |
-| `murmur.log` | Log, rotated at 1 MB (three old copies are kept) |
-| `cache\` | Generated sounds and the settings window's browser profile |
+| `config.json` | Settings JSON (safe to edit when Murmur is closed) |
+| `history.jsonl` | Local dictation history, one JSON object per line |
+| `murmur.log` | Rotating log file (1 MB, 3 backups) |
+| `cache\` | Synthesized chimes and settings window browser profile |
 
-Models are downloaded to the standard Hugging Face cache
-(`%USERPROFILE%\.cache\huggingface\hub`, or wherever `HF_HOME` points), so they're
-shared with other faster-whisper tools.
+Models are stored in the standard Hugging Face cache (`%USERPROFILE%\.cache\huggingface\hub`, or `%HF_HOME%`).
 
-Set `MURMUR_HOME` to use a different folder. `MURMUR_HOTKEY` and
-`MURMUR_MODEL` still override the config at startup for backwards compatibility.
+Environment variables checked at startup:
+- `MURMUR_HOME`: override the config/data directory.
+- `MURMUR_HOTKEY`: override the configured hotkey without saving it back.
+- `MURMUR_MODEL`: override the configured model without saving it back.
+
+*(Legacy `SPEAKKKK_HOME`, `SPEAKKKK_HOTKEY`, and `SPEAKKKK_MODEL` variables are still honoured as fallbacks, and existing `%APPDATA%\speakkkk\` settings are migrated automatically on first launch.)*
+
+## Command line
+
+| Flag | Description |
+|---|---|
+| `--settings` | Open the settings window on start |
+| `--install` | Create desktop shortcut and enable start at login (combine with `--hotkey`) |
+| `--uninstall` | Remove desktop shortcut and start-at-login entry |
+| `--hotkey KEYS` | Set the hotkey (e.g. `"page down+right"` or `"ctrl+alt+space"`) |
+| `--debug` | Enable verbose debug logging |
+| `--version` | Print the version and exit |
 
 ## Privacy
 
-- Audio is processed in memory on your machine and never written to disk.
-- The only network access is the one-time model download from Hugging Face.
-- History stays in `history.jsonl`. Set history size to 0 in Settings to keep none.
-- The log records timings and errors. It only includes the text you dictated when
-  you run with `--debug`.
+- Audio is recorded and transcribed in memory; raw audio is never written to disk.
+- The only network traffic is the one-time speech model download from Hugging Face.
+- Dictation history stays local in `history.jsonl` (set **History** to `Don't keep history` in **General** to disable it).
+- Logs contain timings and errors only; dictated text is only logged when `--debug` is passed.
 
 ## Troubleshooting
 
-**Nothing happens when I press the hotkey.** Another app may own that shortcut. Pick
-a different one in Settings. Apps running as administrator don't receive input from
-non-elevated apps, so run murmur as administrator if you need to dictate into them.
+- **Windows SmartScreen blocks the installer.** The release executable is not code-signed yet. Click **More info → Run anyway**.
+- **Nothing happens when pressing the hotkey.** Another application may already own that shortcut—pick a different one in **General**. Also, non-elevated apps cannot send input to or intercept hotkeys from administrator windows (run Murmur as administrator if needed), and synthetic hotkeys sent by macro tools while `Alt` is held aren't detected.
+- **"No speech detected".** Check **Dictation → Input device** (or the tray **Microphone** menu) and watch the overlay level meter while speaking; raise the mic input level in Windows Sound settings if needed.
+- **Text doesn't appear in an app.** Ensure a text field has focus when you stop recording. If an app blocks simulated paste (`Ctrl+V`), switch **Text → Insert method** to **Type**. If injection fails, Murmur copies the transcript to the clipboard and notifies you.
+- **First transcription is slow.** The model is still loading or warming up; subsequent dictations are much faster. On CPU-only machines, prefer `tiny.en` or `base.en`.
+- **CUDA errors.** Switch **Dictation → Processor** to `CPU`, or install the CUDA 12 runtime libraries. Details are written to `%APPDATA%\murmur\murmur.log`.
 
-**"No speech detected".** Check the microphone in the tray's Microphone menu. Watch
-the level meter in the pill while you talk. If it barely moves, raise the input level
-in Windows sound settings.
-
-**The text doesn't appear.** Make sure a text field has focus when you finish
-speaking. Some apps block simulated paste: switch Output to "type" in Settings. If
-typing fails, murmur copies the text to the clipboard and tells you.
-
-**The first transcription is slow.** The model is still loading or warming up. Later
-ones are faster. Larger models on a CPU are slow: try `base.en`, or use a GPU.
-
-**CUDA errors.** Set the device to `cpu` in Settings, or install the CUDA 12 runtime
-libraries. Details are in `murmur.log`.
-
-**Something else.** Run `python run.py --debug` and look at the console or
-`%APPDATA%\murmur\murmur.log`.
-
-## Architecture
-
-```
-run.py, murmur/__main__.py   entry: args, DPI awareness, logging, single instance
-murmur/
-  app.py              orchestrator: state machine, worker queue, tray, live config
-  hotkeys.py          global hotkey (toggle and hold), Esc to cancel, validation
-  config.py           settings dataclass and a thread-safe store with change events
-  recorder.py         microphone capture (sounddevice), level meter, max length
-  transcriber.py      faster-whisper wrapper, CUDA/CPU selection
-  postprocess.py      fillers, voice commands, replacements, capitalization
-  injector.py         paste (clipboard-safe) or type, through Win32 SendInput
-  history.py          JSONL history
-  overlay.py          floating status pill
-  icons.py, theme.py  tray icons and design tokens
-  sounds.py           short synthesized chimes
-  autostart.py        start with Windows (HKCU Run key)
-  single_instance.py  named mutex, and a signal that opens settings in the running copy
-  logging_setup.py    rotating log file and console
-  ui/                 settings and history window
-```
-
-The app's state goes `loading → idle ⇄ recording → transcribing → idle`. One worker
-thread loads models and transcribes, strictly in order. The hotkey thread never
-does heavy work. Starting and stopping are atomic, so a fast double-press can't
-transcribe the same recording twice.
-
-### Development
+## Development
 
 ```powershell
-pip install -e .[dev]
-python -m pytest
+pip install -e ".[dev]"
+python -m pytest -q
 ```
 
-The tests need no microphone, GPU or network.
+The test suite requires no microphone, GPU, or network access. Dev preview helpers in `scripts/`:
+- `python scripts/preview_overlay.py out --scale 2` — render all overlay states and measure frame timings.
+- `python scripts/preview_ui.py --open` — launch the settings window with isolated fake data.
+- `python scripts/live_mic_demo.py` — test live caption updates from a real microphone.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module contracts and design tokens.
+
+## Releasing
+
+1. Bump `__version__` in `murmur/__init__.py` and `version` in `pyproject.toml`.
+2. Commit and push to `main`.
+3. Tag and push `vX.Y.Z`:
+   ```powershell
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+   GitHub Actions runs the test suite, builds the PyInstaller bundle and Inno Setup installer, and publishes the GitHub Release.
+
+## License
+
+[MIT](LICENSE) — Copyright (c) 2026 Shazil Hamzah.
+
+Formerly speakkkk.
