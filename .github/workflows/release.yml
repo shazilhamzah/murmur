@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Test
+        env:
+          MURMUR_HOME: ${{ runner.temp }}\murmur-home
+        run: python -m pytest -q
+      - name: Check tag matches version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $ver = (python -c "import murmur; print(murmur.__version__)").Trim()
+          if ($tag -ne $ver) { throw "Tag v$tag does not match murmur.__version__ ($ver)" }
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build
+        shell: pwsh
+        run: ./packaging/build.ps1 -Version $env:VERSION
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Murmur ${{ env.VERSION }}
+          generate_release_notes: true
+          files: |
+            dist/Murmur-${{ env.VERSION }}-setup-win64.exe
+            dist/Murmur-${{ env.VERSION }}-portable-win64.zip
